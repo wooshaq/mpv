@@ -74,6 +74,8 @@
 #include "video/out/bitmap_packer.h"
 #include "options/path.h"
 #include "screenshot.h"
+#include "video/image_loader.h"
+#include <limits.h>
 #include "misc/dispatch.h"
 #include "misc/language.h"
 #include "misc/node.h"
@@ -5612,6 +5614,186 @@ error:
     cmd->success = false;
 }
 
+// WsQ: pictogram icons for timeline tags.
+// "wsq-icons <id> <spec>" composes PNG files into one overlay.
+// spec: entries separated by '|', each "x,y,w,h,alpha,path" (alpha 0..1).
+// An empty spec removes the overlay. Scaled icons are cached.
+struct wsq_icon_cache_entry {
+    char *path;
+    int w, h;
+    struct mp_image *img; // premultiplied BGRA, w x h; NULL if load failed
+};
+
+static struct wsq_icon_cache_entry *wsq_icon_cache;
+static int wsq_icon_cache_num;
+
+static struct mp_image *wsq_scale_bgra(struct mp_image *src, int dw, int dh)
+{
+    struct mp_image *dst = mp_image_alloc(IMGFMT_BGRA, dw, dh);
+    if (!dst)
+        return NULL;
+    int sw = src->w, sh = src->h;
+    for (int y = 0; y < dh; y++) {
+        double sy0 = (double)y * sh / dh, sy1 = (double)(y + 1) * sh / dh;
+        uint8_t *drow = dst->planes[0] + y * dst->stride[0];
+        for (int x = 0; x < dw; x++) {
+            double sx0 = (double)x * sw / dw, sx1 = (double)(x + 1) * sw / dw;
+            double acc[4] = {0}, wsum = 0;
+            if (sx1 - sx0 >= 1.0 || sy1 - sy0 >= 1.0) {
+                // downscale: area average
+                for (int yy = (int)sy0; yy < (int)ceil(sy1) && yy < sh; yy++) {
+                    double wy = MPMIN(sy1, yy + 1) - MPMAX(sy0, yy);
+                    if (wy <= 0) continue;
+                    uint8_t *srow = src->planes[0] + yy * src->stride[0];
+                    for (int xx = (int)sx0; xx < (int)ceil(sx1) && xx < sw; xx++) {
+                        double wx = MPMIN(sx1, xx + 1) - MPMAX(sx0, xx);
+                        if (wx <= 0) continue;
+                        double wgt = wx * wy;
+                        for (int c = 0; c < 4; c++)
+                            acc[c] += srow[xx * 4 + c] * wgt;
+                        wsum += wgt;
+                    }
+                }
+            } else {
+                // upscale: bilinear
+                double fx = (sx0 + sx1) / 2 - 0.5, fy = (sy0 + sy1) / 2 - 0.5;
+                int x0 = MPCLAMP((int)floor(fx), 0, sw - 1), y0 = MPCLAMP((int)floor(fy), 0, sh - 1);
+                int x1 = MPMIN(x0 + 1, sw - 1), y1 = MPMIN(y0 + 1, sh - 1);
+                double ax = MPCLAMP(fx - x0, 0, 1), ay = MPCLAMP(fy - y0, 0, 1);
+                uint8_t *r0 = src->planes[0] + y0 * src->stride[0];
+                uint8_t *r1 = src->planes[0] + y1 * src->stride[0];
+                for (int c = 0; c < 4; c++) {
+                    acc[c] = (r0[x0 * 4 + c] * (1 - ax) + r0[x1 * 4 + c] * ax) * (1 - ay) +
+                             (r1[x0 * 4 + c] * (1 - ax) + r1[x1 * 4 + c] * ax) * ay;
+                }
+                wsum = 1;
+            }
+            for (int c = 0; c < 4; c++)
+                drow[x * 4 + c] = wsum > 0 ? MPCLAMP((int)lrint(acc[c] / wsum), 0, 255) : 0;
+        }
+    }
+    return dst;
+}
+
+static struct mp_image *wsq_get_icon(struct MPContext *mpctx, const char *path,
+                                     int w, int h)
+{
+    for (int n = 0; n < wsq_icon_cache_num; n++) {
+        struct wsq_icon_cache_entry *e = &wsq_icon_cache[n];
+        if (e->w == w && e->h == h && strcmp(e->path, path) == 0)
+            return e->img;
+    }
+    if (wsq_icon_cache_num >= 256) {
+        for (int n = 0; n < wsq_icon_cache_num; n++)
+            talloc_free(wsq_icon_cache[n].img);
+        TA_FREEP(&wsq_icon_cache);
+        wsq_icon_cache_num = 0;
+    }
+    struct mp_image *res = NULL;
+    void *tmp = talloc_new(NULL);
+    char *fpath = mp_get_user_path(tmp, mpctx->global, path);
+    struct bstr data = stream_read_file(fpath, tmp, mpctx->global, 16 << 20);
+    if (data.len) {
+        struct mp_image *img = load_image_png_buf(data.start, data.len, IMGFMT_BGRA);
+        if (img && img->w > 0 && img->h > 0) {
+            // straight -> premultiplied alpha
+            for (int y = 0; y < img->h; y++) {
+                uint8_t *row = img->planes[0] + y * img->stride[0];
+                for (int x = 0; x < img->w; x++) {
+                    uint8_t *px = row + x * 4;
+                    for (int c = 0; c < 3; c++)
+                        px[c] = (px[c] * px[3] + 127) / 255;
+                }
+            }
+            res = wsq_scale_bgra(img, w, h);
+        } else {
+            MP_WARN(mpctx, "wsq-icons: cannot load PNG '%s'\n", fpath);
+        }
+        talloc_free(img);
+    } else {
+        MP_WARN(mpctx, "wsq-icons: cannot read '%s'\n", fpath);
+    }
+    talloc_free(tmp);
+    MP_TARRAY_APPEND(NULL, wsq_icon_cache, wsq_icon_cache_num,
+        (struct wsq_icon_cache_entry){
+            .path = talloc_strdup(NULL, path), .w = w, .h = h, .img = res});
+    struct wsq_icon_cache_entry *e = &wsq_icon_cache[wsq_icon_cache_num - 1];
+    talloc_steal(wsq_icon_cache, e->path);
+    if (res)
+        talloc_steal(wsq_icon_cache, res);
+    return res;
+}
+
+struct wsq_icon_item { int x, y, w, h; double alpha; char *path; };
+
+static void cmd_wsq_icons(void *pcmd)
+{
+    struct mp_cmd_ctx *cmd = pcmd;
+    struct MPContext *mpctx = cmd->mpctx;
+    int id = cmd->args[0].v.i;
+    char *spec = cmd->args[1].v.s;
+    if (id < 0 || id >= 64) {
+        MP_ERR(mpctx, "wsq-icons: invalid id %d\n", id);
+        cmd->success = false;
+        return;
+    }
+    void *tmp = talloc_new(NULL);
+    struct wsq_icon_item *items = NULL;
+    int num = 0;
+    int bx0 = INT_MAX, by0 = INT_MAX, bx1 = INT_MIN, by1 = INT_MIN;
+    char *rest = talloc_strdup(tmp, spec ? spec : "");
+    while (rest && rest[0]) {
+        char *next = strchr(rest, '|');
+        if (next)
+            *next++ = '\0';
+        struct wsq_icon_item it = {0};
+        int pos = 0;
+        if (sscanf(rest, "%d,%d,%d,%d,%lf,%n", &it.x, &it.y, &it.w, &it.h,
+                   &it.alpha, &pos) == 5 && pos > 0 && rest[pos] &&
+            it.w > 0 && it.h > 0 && it.w <= 2048 && it.h <= 2048 && it.alpha > 0)
+        {
+            it.path = rest + pos;
+            it.alpha = MPMIN(it.alpha, 1.0);
+            MP_TARRAY_APPEND(tmp, items, num, it);
+            bx0 = MPMIN(bx0, it.x); by0 = MPMIN(by0, it.y);
+            bx1 = MPMAX(bx1, it.x + it.w); by1 = MPMAX(by1, it.y + it.h);
+        }
+        rest = next;
+    }
+    struct overlay overlay = {0};
+    if (num > 0 && bx1 - bx0 <= 16384 && by1 - by0 <= 4096) {
+        struct mp_image *canvas = mp_image_alloc(IMGFMT_BGRA, bx1 - bx0, by1 - by0);
+        if (canvas) {
+            mp_image_clear(canvas, 0, 0, canvas->w, canvas->h);
+            for (int n = 0; n < num; n++) {
+                struct wsq_icon_item *it = &items[n];
+                struct mp_image *icon = wsq_get_icon(mpctx, it->path, it->w, it->h);
+                if (!icon)
+                    continue;
+                int a = (int)lrint(it->alpha * 256);
+                for (int y = 0; y < it->h; y++) {
+                    uint8_t *s = icon->planes[0] + y * icon->stride[0];
+                    uint8_t *d = canvas->planes[0] + (it->y - by0 + y) * canvas->stride[0]
+                                 + (it->x - bx0) * 4;
+                    for (int x = 0; x < it->w; x++) {
+                        int sa = (s[x * 4 + 3] * a) >> 8;
+                        for (int c = 0; c < 4; c++) {
+                            int sc = (s[x * 4 + c] * a) >> 8;
+                            d[x * 4 + c] = MPMIN(255, sc + d[x * 4 + c] * (255 - sa) / 255);
+                        }
+                    }
+                }
+            }
+            overlay = (struct overlay){
+                .source = canvas, .x = bx0, .y = by0,
+                .dw = canvas->w, .dh = canvas->h,
+            };
+        }
+    }
+    talloc_free(tmp);
+    replace_overlay(mpctx, id, &overlay);
+}
+
 static void cmd_overlay_remove(void *p)
 {
     struct mp_cmd_ctx *cmd = p;
@@ -8075,6 +8257,8 @@ const struct mp_cmd_def mp_cmds[] = {
                                         {"transfer", OPT_CHOICE_C(v.i, pl_csp_trc_names),
                                             OPTDEF_INT(PL_COLOR_TRC_UNKNOWN)}, }},
     { "overlay-remove", cmd_overlay_remove, { {"id", OPT_INT(v.i)} } },
+    { "wsq-icons", cmd_wsq_icons, { {"id", OPT_INT(v.i)},
+                                    {"spec", OPT_STRING(v.s), OPTDEF_STR("")} }},
 
     { "osd-overlay", cmd_osd_overlay,
         {

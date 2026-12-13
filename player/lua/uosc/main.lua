@@ -101,6 +101,11 @@ defaults = {
 	languages = 'slang,en',
 	subtitles_directory = '~~/subtitles',
 	disable_elements = '',
+	-- WsQ timeline tags
+	tags_config = '~~/wsq-tags.conf',
+	tags_icons = '~~/wsq-tags',
+	tags_mkvtoolnix = '',
+	tags_overlay_id = 61,
 }
 options = table_copy(defaults)
 function handle_options(changed_options)
@@ -438,6 +443,7 @@ require('lib/utils')
 require('lib/text')
 require('lib/ass')
 require('lib/menus')
+require('lib/tags')
 
 -- Determine path to ziggy
 do

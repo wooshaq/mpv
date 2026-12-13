@@ -18,6 +18,7 @@ function Timeline:init()
 	self.progress_line_width = 0
 	self.is_hovered = false
 	self.has_thumbnail = false
+	self.wsq_lifted = {}
 
 	self:decide_progress_size()
 	self:update_dimensions()
@@ -33,6 +34,7 @@ end
 function Timeline:decide_enabled()
 	local previous = self.enabled
 	self.enabled = not self.obstructed and state.duration ~= nil and state.duration > 0 and state.time ~= nil
+	if not self.enabled then wsq_tags.clear_overlay() end
 	if self.enabled ~= previous then Elements:trigger('timeline_enabled', self.enabled) end
 end
 
@@ -169,6 +171,7 @@ end
 function Timeline:render()
 	if self.size == 0 then
 		self:clear_thumbnail()
+		wsq_tags.clear_overlay()
 		return
 	end
 
@@ -178,6 +181,7 @@ function Timeline:render()
 
 	if size < 1 then
 		self:clear_thumbnail()
+		wsq_tags.clear_overlay()
 		return
 	end
 
@@ -368,6 +372,55 @@ function Timeline:render()
 		end
 	end
 
+	-- WsQ: timeline tags. Expanded timeline: pictograms (PNG overlay via the
+	-- wsq-icons command). Minimized progress bar: thin ticks above the bar.
+	local tag_boxes, hovered_tag = {}, nil
+	if #wsq_tags.list > 0 and state.duration and state.duration > 0 then
+		if text_opacity > 0 then
+			local icon_size = math.max(8, round(foreground_size * 0.8))
+			local icon_y = round(fay + (foreground_size - icon_size) / 2)
+			local spec = {}
+			for _, tag in ipairs(wsq_tags.list) do
+				if tag.time >= 0 and tag.time <= state.duration then
+					local cx = t2x(tag.time)
+					local box = {
+						ax = round(cx - icon_size / 2), ay = icon_y,
+						bx = round(cx - icon_size / 2) + icon_size, by = icon_y + icon_size, tag = tag,
+					}
+					tag_boxes[#tag_boxes + 1] = box
+					local icon = wsq_tags.icon(tag.code)
+					if icon then
+						spec[#spec + 1] = string.format('%d,%d,%d,%d,%.3f,%s',
+							box.ax, box.ay, icon_size, icon_size, text_opacity, icon)
+					else
+						-- No PNG for this code: small marker so the tag is still visible
+						ass:rect(cx - 1, fay + 2, cx + 1, fby - 2, {color = fg, opacity = text_opacity * 0.8})
+					end
+					if visibility > 0 then
+						cursor:zone('primary_down', box, function()
+							mp.commandv('seek', tag.time, 'absolute+exact')
+						end)
+					end
+					if cursor.x >= box.ax and cursor.x <= box.bx and cursor.y >= box.ay and cursor.y <= box.by then
+						hovered_tag = tag
+						self.is_hovered = true
+					end
+				end
+			end
+			wsq_tags.set_overlay(table.concat(spec, '|'))
+		else
+			wsq_tags.clear_overlay()
+			local tick_w = math.max(1, round(state.scale))
+			local tick_h = math.max(2, round(2 * state.scale))
+			for _, tag in ipairs(wsq_tags.list) do
+				local x = round(t2x(tag.time))
+				ass:rect(x, fay - tick_h, x + tick_w, fay + 1, {color = 'ffffff', opacity = 1})
+			end
+		end
+	else
+		wsq_tags.clear_overlay()
+	end
+
 	local function draw_timeline_timestamp(x, y, align, timestamp, opts)
 		opts.color, opts.border_color = fgt, fg
 		opts.clip = '\\clip(' .. foreground_coordinates .. ')'
@@ -379,6 +432,7 @@ function Timeline:render()
 	end
 
 	-- Time values
+	self.wsq_lifted = {}
 	if text_opacity > 0 then
 		local time_opts = {size = self.font_size, opacity = text_opacity, border = 2 * state.scale}
 		-- Upcoming cache time
@@ -399,22 +453,54 @@ function Timeline:render()
 			draw_timeline_timestamp(x, fcy, align, human, cache_opts)
 		end
 
+		-- WsQ: when a tag pictogram sits under a time value, that value moves above the bar.
+		local function overlaps_tag(ax, bx)
+			for _, box in ipairs(tag_boxes) do
+				if box.bx >= ax and box.ax <= bx then return true end
+			end
+			return false
+		end
+		local lifted_y = bay - round(self.font_size * 0.65) - tooltip_gap
+		local function draw_lifted(x, align, timestamp)
+			local opts = {
+				size = self.font_size, opacity = text_opacity, color = fg, border = options.text_border * state.scale,
+				border_color = bg,
+			}
+			local func = options.time_precision > 0 and ass.timestamp or ass.txt
+			func(ass, x, lifted_y, align, timestamp, opts)
+		end
+
 		-- Elapsed time
 		if state.time_human then
-			draw_timeline_timestamp(bax + spacing, fcy, 4, state.time_human, time_opts)
+			local x = bax + spacing
+			local width = timestamp_width(state.time_human, time_opts)
+			if overlaps_tag(x, x + width) then
+				draw_lifted(x, 4, state.time_human)
+				self.wsq_lifted[#self.wsq_lifted + 1] = {ax = x, bx = x + width}
+			else
+				draw_timeline_timestamp(x, fcy, 4, state.time_human, time_opts)
+			end
 		end
 
 		-- End time
 		if state.destination_time_human then
-			draw_timeline_timestamp(bbx - spacing, fcy, 6, state.destination_time_human, time_opts)
+			local x = bbx - spacing
+			local width = timestamp_width(state.destination_time_human, time_opts)
+			if overlaps_tag(x - width, x) then
+				draw_lifted(x, 6, state.destination_time_human)
+				self.wsq_lifted[#self.wsq_lifted + 1] = {ax = x - width, bx = x}
+			else
+				draw_timeline_timestamp(x, fcy, 6, state.destination_time_human, time_opts)
+			end
 		end
 	end
 
 	-- Hovered time and chapter
 	local rendered_thumbnail = false
-	if (self.proximity_raw == 0 or self.pressed or hovered_chapter) and not Elements:v('speed', 'dragging') then
-		local cursor_x = hovered_chapter and t2x(hovered_chapter.time) or cursor.x
-		local hovered_seconds = hovered_chapter and hovered_chapter.time or self:get_time_at_x(cursor.x)
+	if (self.proximity_raw == 0 or self.pressed or hovered_chapter or hovered_tag) and not Elements:v('speed', 'dragging') then
+		local cursor_x = hovered_chapter and t2x(hovered_chapter.time) or hovered_tag and t2x(hovered_tag.time) or cursor.x
+		local hovered_seconds = hovered_chapter and hovered_chapter.time or hovered_tag and hovered_tag.time
+			or self:get_time_at_x(cursor.x)
 
 		-- Cursor line
 		-- 0.5 to switch when the pixel is half filled in
@@ -429,7 +515,26 @@ function Timeline:render()
 		}
 		local hovered_time_human = format_time(hovered_seconds, state.duration)
 		opts.width_overwrite = timestamp_width(hovered_time_human, opts)
+		-- WsQ: if a lifted time value is under the pill, the pill goes higher still.
+		if #self.wsq_lifted > 0 then
+			local half = opts.width_overwrite / 2 + self.font_size * 0.5
+			local pax = clamp(bax, cursor_x - half, bbx - half * 2)
+			local pbx = pax + half * 2
+			for _, lifted in ipairs(self.wsq_lifted) do
+				if lifted.bx >= pax and lifted.ax <= pbx then
+					opts.offset = opts.offset + round(self.font_size * 1.3) + tooltip_gap
+					break
+				end
+			end
+		end
 		tooltip_anchor = ass:tooltip(tooltip_anchor, hovered_time_human, opts)
+
+		-- WsQ: full name of the hovered tag
+		if hovered_tag then
+			tooltip_anchor = ass:tooltip(tooltip_anchor, wsq_tags.name(hovered_tag.code), {
+				size = self.font_size, offset = tooltip_gap, margin = tooltip_gap, bold = true, responsive = false,
+			})
+		end
 
 		-- Thumbnail
 		if not thumbnail.disabled

@@ -36,6 +36,7 @@ uosc_lua_files = [
     'lib/intl.lua',
     'lib/menus.lua',
     'lib/std.lua',
+    'lib/tags.lua',
     'lib/text.lua',
     'lib/utils.lua',
     'main.lua',
