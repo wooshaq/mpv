@@ -15,6 +15,8 @@ wsq_tags = {
 	sidecar = nil, -- path of the sidecar file for the current video
 	icon_cache = {}, -- code -> expanded path|false
 	overlay_spec = '',
+	-- Sizes from options.tags_style (default ~~/wsq-tags-style.conf), 1 = default
+	style = {icon_scale = 1, time_scale = 1, hover_time_scale = 1, name_scale = 1},
 }
 
 local T = wsq_tags
@@ -69,6 +71,19 @@ local function serialize_tags()
 	local lines = {'# mpv WsQ tags: HH:MM:SS.mmm=code'}
 	for _, tag in ipairs(T.list) do lines[#lines + 1] = format_tag_time(tag.time) .. '=' .. tag.code end
 	return table.concat(lines, '\n') .. '\n'
+end
+
+function T.load_style()
+	local style = {icon_scale = 1, time_scale = 1, hover_time_scale = 1, name_scale = 1}
+	local text = read_all(expand(options.tags_style))
+	if text then
+		for line in (text .. '\n'):gmatch('([^\r\n]*)\r?\n') do
+			local key, value = line:match('^%s*([%w_]+)%s*=%s*([%d%.]+)')
+			if key and style[key] and tonumber(value) then style[key] = clamp(0.2, tonumber(value), 5) end
+		end
+	end
+	T.style = style
+	request_render()
 end
 
 function T.load_config()
@@ -249,6 +264,7 @@ end
 
 function T.open_menu()
 	T.load_config()
+	T.load_style()
 	local items = {}
 	if #T.names == 0 then
 		items[#items + 1] = {
@@ -286,7 +302,11 @@ end
 
 function T.clear_overlay() T.set_overlay('') end
 
-mp.register_event('file-loaded', function() T.load_for_file() end)
+mp.register_event('file-loaded', function()
+	T.load_style()
+	T.load_for_file()
+end)
+mp.register_script_message('wsq-tag-reload-style', function() T.load_style() end)
 mp.register_event('end-file', function()
 	T.list, T.source, T.sidecar = {}, nil, nil
 	T.clear_overlay()
@@ -298,3 +318,4 @@ mp.register_script_message('wsq-tag-menu', function() T.open_menu() end)
 mp.add_key_binding('t', 'wsq-tags', function() T.open_menu() end)
 
 T.load_config()
+T.load_style()

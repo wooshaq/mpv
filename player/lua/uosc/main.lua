@@ -103,6 +103,7 @@ defaults = {
 	disable_elements = '',
 	-- WsQ timeline tags
 	tags_config = '~~/wsq-tags.conf',
+	tags_style = '~~/wsq-tags-style.conf',
 	tags_icons = '~~/wsq-tags',
 	tags_mkvtoolnix = '',
 	tags_overlay_id = 61,

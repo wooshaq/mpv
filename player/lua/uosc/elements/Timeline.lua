@@ -377,7 +377,7 @@ function Timeline:render()
 	local tag_boxes, hovered_tag = {}, nil
 	if #wsq_tags.list > 0 and state.duration and state.duration > 0 then
 		if text_opacity > 0 then
-			local icon_size = math.max(8, round(foreground_size * 0.8))
+			local icon_size = math.max(8, round(foreground_size * 0.8 * wsq_tags.style.icon_scale))
 			local icon_y = round(fay + (foreground_size - icon_size) / 2)
 			local spec = {}
 			for _, tag in ipairs(wsq_tags.list) do
@@ -395,8 +395,12 @@ function Timeline:render()
 						-- thin marker line above and below the pictogram
 						local lx = round(cx) - 0.5
 						local tick_w = math.max(1, round(state.scale))
-						ass:rect(lx, fay, lx + tick_w, box.ay, {color = 'ffffff', opacity = text_opacity})
-						ass:rect(lx, box.by, lx + tick_w, fby, {color = 'ffffff', opacity = text_opacity})
+						if box.ay > fay then
+							ass:rect(lx, fay, lx + tick_w, box.ay, {color = 'ffffff', opacity = text_opacity})
+						end
+						if box.by < fby then
+							ass:rect(lx, box.by, lx + tick_w, fby, {color = 'ffffff', opacity = text_opacity})
+						end
 					else
 						-- No PNG for this code: small marker so the tag is still visible
 						ass:rect(cx - 1, fay + 2, cx + 1, fby - 2, {color = fg, opacity = text_opacity * 0.8})
@@ -439,7 +443,9 @@ function Timeline:render()
 	-- Time values
 	self.wsq_lifted = {}
 	if text_opacity > 0 then
-		local time_opts = {size = self.font_size, opacity = text_opacity, border = 2 * state.scale}
+		local time_opts = {
+			size = round(self.font_size * wsq_tags.style.time_scale), opacity = text_opacity, border = 2 * state.scale,
+		}
 		-- Upcoming cache time
 		local cache_duration = state.cache_duration and state.cache_duration / state.speed or nil
 		if cache_duration and options.buffered_time_threshold > 0
@@ -468,11 +474,11 @@ function Timeline:render()
 		-- Lifted value is drawn in a pill like the hovered-time tooltip.
 		local function draw_lifted(ax, bx, timestamp)
 			local opts = {
-				size = self.font_size, offset = tooltip_gap, margin = tooltip_gap, responsive = false,
+				size = time_opts.size, offset = tooltip_gap, margin = tooltip_gap, responsive = false,
 				timestamp = options.time_precision > 0, width_overwrite = bx - ax,
 			}
 			local box = ass:tooltip({ax = ax, ay = bay, bx = bx, by = bby}, timestamp, opts)
-			local padding_x = round(self.font_size / 3)
+			local padding_x = round(time_opts.size / 3)
 			local cx = clamp(tooltip_gap + (bx - ax) / 2 + padding_x, (ax + bx) / 2,
 				display.width - tooltip_gap - (bx - ax) / 2 - padding_x)
 			self.wsq_lifted[#self.wsq_lifted + 1] = {
@@ -519,13 +525,14 @@ function Timeline:render()
 
 		-- Timestamp
 		local opts = {
-			size = self.font_size, offset = timestamp_gap, margin = tooltip_gap, timestamp = options.time_precision > 0,
+			size = round(self.font_size * wsq_tags.style.hover_time_scale), offset = timestamp_gap, margin = tooltip_gap,
+			timestamp = options.time_precision > 0,
 		}
 		local hovered_time_human = format_time(hovered_seconds, state.duration)
 		opts.width_overwrite = timestamp_width(hovered_time_human, opts)
 		-- WsQ: if a lifted time value is under the pill, the pill goes higher still.
 		if #self.wsq_lifted > 0 then
-			local half = opts.width_overwrite / 2 + self.font_size * 0.5
+			local half = opts.width_overwrite / 2 + opts.size * 0.5
 			local pax = clamp(bax, cursor_x - half, bbx - half * 2)
 			local pbx = pax + half * 2
 			for _, lifted in ipairs(self.wsq_lifted) do
@@ -540,7 +547,8 @@ function Timeline:render()
 		-- WsQ: full name of the hovered tag
 		if hovered_tag then
 			tooltip_anchor = ass:tooltip(tooltip_anchor, wsq_tags.name(hovered_tag.code), {
-				size = self.font_size, offset = tooltip_gap, margin = tooltip_gap, bold = true, responsive = false,
+				size = round(self.font_size * wsq_tags.style.name_scale), offset = tooltip_gap, margin = tooltip_gap,
+				bold = true, responsive = false,
 			})
 		end
 
