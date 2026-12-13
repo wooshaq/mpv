@@ -1041,8 +1041,8 @@ static const struct MPOpts mp_default_opts = {
     .lua_load_commands = true,
 #ifndef _WIN32
     .lua_load_context_menu = true,
-    .lua_load_uosc = true, // WsQ: uosc is the main OSC
 #endif
+    .lua_load_uosc = true, // WsQ: uosc is the main OSC (all platforms)
 #endif
     .auto_load_scripts = true,
     .loop_times = 1,
