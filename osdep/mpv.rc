@@ -31,11 +31,11 @@ VS_VERSION_INFO VERSIONINFO
             BLOCK "000004b0" {
                 VALUE "Comments", "mpv is distributed under the terms of the GNU General Public License Version 2 or later."
                 VALUE "CompanyName", "mpv"
-                VALUE "FileDescription", "mpv"
+                VALUE "FileDescription", "mpv WsQ"
                 VALUE "FileVersion", VERSION
                 VALUE "LegalCopyright", MPVCOPYRIGHT_W
-                VALUE "OriginalFilename", "mpv.exe"
-                VALUE "ProductName", "mpv"
+                VALUE "OriginalFilename", "mpv-wsq.exe"
+                VALUE "ProductName", "mpv WsQ"
                 VALUE "ProductVersion", VERSION
             }
         }
