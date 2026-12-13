@@ -28,6 +28,8 @@ function Timeline:init()
 end
 
 function Timeline:get_visibility()
+	-- WsQ: keep the timeline expanded while a fan of grouped tags is open above it
+	if self.wsq_fan_key then return 1 end
 	return math.max(Elements:maybe('controls', 'get_visibility') or 0, Element.get_visibility(self))
 end
 
@@ -311,7 +313,7 @@ function Timeline:render()
 				local chapter_x, chapter_y = t2x(time), fay - 1
 				ass:new_event()
 				ass:append(string.format(
-					'{\\pos(0,0)\\rDefault\\an7\\blur0\\yshad0.01\\bord%f\\1c&H%s\\3c&H%s\\4c&H%s\\1a&H%X&\\3a&H00&\\4a&H00&}',
+					'{\\pos(0,0)\\rDefault\\an7\\blur0\\yshad0.01\\bord%f\\1c&H%s\\3c&H%s\\4c&H%s\\1a&H%02X&\\3a&H00&\\4a&H00&}',
 					diamond_border, fg, bg, bg, opacity_to_alpha(config.opacity.chapters)
 				))
 				ass:draw_start()
@@ -366,7 +368,7 @@ function Timeline:render()
 				local x = t2x(time)
 				ass:new_event()
 				ass:append(string.format(
-					'{\\pos(0,0)\\rDefault\\an7\\blur0\\yshad0.01\\bord%f\\1c&H%s\\3c&H%s\\4c&H%s\\1a&H%X&\\3a&H00&\\4a&H00&}',
+					'{\\pos(0,0)\\rDefault\\an7\\blur0\\yshad0.01\\bord%f\\1c&H%s\\3c&H%s\\4c&H%s\\1a&H%02X&\\3a&H00&\\4a&H00&}',
 					diamond_border, fg, bg, bg, opacity_to_alpha(config.opacity.chapters)
 				))
 				ass:draw_start()
@@ -386,6 +388,7 @@ function Timeline:render()
 	-- WsQ: timeline tags. Expanded timeline: pictograms (PNG overlay via the
 	-- wsq-icons command). Minimized progress bar: thin ticks above the bar.
 	local tag_boxes, hovered_tag = {}, nil
+	local wsq_fan = nil -- open group of tags: drawn last, above everything
 	-- Tag x from its time only: t2x() shifts everything past the playhead by the line's width,
 	-- which made pictograms jump by a pixel when the progress line passed them.
 	local function tag_x(time) return round(time_ax + (time_width + line_width) * time / state.duration) end
@@ -393,40 +396,97 @@ function Timeline:render()
 		if text_opacity > 0 then
 			local icon_size = math.max(8, round(foreground_size * 0.8 * wsq_tags.style.icon_scale))
 			local icon_y = round(fay + (foreground_size - icon_size) / 2)
+			local tick_w = math.max(1, round(state.scale))
 			local spec = {}
+
+			-- Group tags whose pictograms would overlap (each next one closer than an icon width
+			-- to the previous one); a group shows its first pictogram with a count badge.
+			local clusters = {}
 			for _, tag in ipairs(wsq_tags.list) do
 				if tag.time >= 0 and tag.time <= state.duration then
-					local cx = tag_x(tag.time)
-					local box = {
-						ax = round(cx - icon_size / 2), ay = icon_y,
-						bx = round(cx - icon_size / 2) + icon_size, by = icon_y + icon_size, tag = tag,
-					}
-					tag_boxes[#tag_boxes + 1] = box
-					local icon = wsq_tags.icon(tag)
-					if icon then
-						spec[#spec + 1] = string.format('%d,%d,%d,%d,%.3f,%s',
-							box.ax, box.ay, icon_size, icon_size, text_opacity, icon)
-						-- thin marker line above and below the pictogram
-						local lx = round(cx) - 0.5
-						local tick_w = math.max(1, round(state.scale))
-						if box.ay > fay then
-							ass:rect(lx, fay, lx + tick_w, box.ay, {color = 'ffffff', opacity = text_opacity})
-						end
-						if box.by < fby then
-							ass:rect(lx, box.by, lx + tick_w, fby, {color = 'ffffff', opacity = text_opacity})
-						end
+					local item = {tag = tag, cx = tag_x(tag.time)}
+					local last = clusters[#clusters]
+					if last and item.cx - last[#last].cx < icon_size then
+						last[#last + 1] = item
 					else
-						-- No PNG for this code: small marker so the tag is still visible
-						ass:rect(cx - 1, fay + 2, cx + 1, fby - 2, {color = fg, opacity = text_opacity * 0.8})
+						clusters[#clusters + 1] = {item}
 					end
+				end
+			end
+
+			local fan_open_key = self.wsq_fan_key
+			self.wsq_fan_key = nil
+			for _, cluster in ipairs(clusters) do
+				local first = cluster[1]
+				local cx, tag = first.cx, first.tag
+				local box = {
+					ax = round(cx - icon_size / 2), ay = icon_y,
+					bx = round(cx - icon_size / 2) + icon_size, by = icon_y + icon_size, tag = tag,
+				}
+				tag_boxes[#tag_boxes + 1] = box
+				local icon = wsq_tags.icon(tag)
+				if icon then
+					spec[#spec + 1] = string.format('%d,%d,%d,%d,%.3f,%s',
+						box.ax, box.ay, icon_size, icon_size, text_opacity, icon)
+					local lx = round(cx) - 0.5
+					if box.ay > fay then
+						ass:rect(lx, fay, lx + tick_w, box.ay, {color = 'ffffff', opacity = text_opacity})
+					end
+					if box.by < fby then
+						ass:rect(lx, box.by, lx + tick_w, fby, {color = 'ffffff', opacity = text_opacity})
+					end
+				else
+					ass:rect(cx - 1, fay + 2, cx + 1, fby - 2, {color = fg, opacity = text_opacity * 0.8})
+				end
+				local hovered_box = cursor.x >= box.ax and cursor.x <= box.bx and cursor.y >= box.ay and cursor.y <= box.by
+
+				if #cluster == 1 then
 					if visibility > 0 then
-						cursor:zone('primary_down', box, function()
-							mp.commandv('seek', tag.time, 'absolute+exact')
-						end)
+						cursor:zone('primary_down', box, function() mp.commandv('seek', tag.time, 'absolute+exact') end)
 					end
-					if cursor.x >= box.ax and cursor.x <= box.bx and cursor.y >= box.ay and cursor.y <= box.by then
+					if hovered_box then
 						hovered_tag = tag
 						self.is_hovered = true
+					end
+				else
+					-- small marks on the bottom edge at the real positions of the grouped tags
+					for i = 2, #cluster do
+						local mx = round(cluster[i].cx) - 0.5
+						ass:rect(mx, fby - round(3 * state.scale), mx + tick_w, fby, {color = 'ffffff', opacity = text_opacity})
+					end
+					-- count badge on the top right corner
+					local r = math.max(6, round(icon_size * 0.2))
+					local bxc, byc = box.bx - round(r * 0.4), box.ay + round(r * 0.4)
+					ass:circle(bxc, byc, r, {color = fg, opacity = text_opacity, border = 1, border_color = bg})
+					ass:txt(bxc, byc, 5, tostring(#cluster), {
+						size = round(r * 1.5), color = bg, bold = true, opacity = text_opacity,
+					})
+
+					-- fan above the bar, opened by hovering the group
+					local key = string.format('%.3f', tag.time)
+					local fan_icon = math.max(icon_size, round(28 * state.scale))
+					local pad = round(4 * state.scale)
+					local fan_w = #cluster * fan_icon + (#cluster - 1) * pad + pad * 2
+					local fan_h = fan_icon + pad * 2
+					local fan_ax = clamp(bax, round(cx - fan_w / 2), bbx - fan_w)
+					local fan_by = fay - self.top_border - round(fan_icon * 0.6)
+					local fan_ay = fan_by - fan_h
+					-- hold area reaches higher, the fan may be moved up above lifted time values
+					local hold = {
+						ax = math.min(fan_ax, box.ax), ay = fan_ay - round(self.font_size * 2.5),
+						bx = math.max(fan_ax + fan_w, box.bx), by = box.by,
+					}
+					local in_hold = cursor.x >= hold.ax and cursor.x <= hold.bx and cursor.y >= hold.ay and cursor.y <= hold.by
+					if hovered_box or (fan_open_key == key and in_hold) then
+						self.wsq_fan_key = key
+						self.is_hovered = true
+						wsq_fan = {
+							cluster = cluster, icon = fan_icon, pad = pad,
+							ax = fan_ax, ay = fan_ay, bx = fan_ax + fan_w, by = fan_by,
+						}
+					end
+					if visibility > 0 then
+						cursor:zone('primary_down', box, function() mp.commandv('seek', tag.time, 'absolute+exact') end)
 					end
 				end
 			end
@@ -525,7 +585,8 @@ function Timeline:render()
 
 	-- Hovered time and chapter
 	local rendered_thumbnail = false
-	if (self.proximity_raw == 0 or self.pressed or hovered_chapter or hovered_tag) and not Elements:v('speed', 'dragging') then
+	if not wsq_fan and (self.proximity_raw == 0 or self.pressed or hovered_chapter or hovered_tag)
+		and not Elements:v('speed', 'dragging') then
 		local cursor_x = hovered_chapter and t2x(hovered_chapter.time) or hovered_tag and tag_x(hovered_tag.time) or cursor.x
 		local hovered_seconds = hovered_chapter and hovered_chapter.time or hovered_tag and hovered_tag.time
 			or self:get_time_at_x(cursor.x)
@@ -617,6 +678,61 @@ function Timeline:render()
 
 	-- Clear thumbnail
 	if not rendered_thumbnail then self:clear_thumbnail() end
+
+	-- WsQ: fan of grouped tags: all pictograms of the group, each with a line to its place on the bar
+	if wsq_fan then
+		local f = wsq_fan
+		-- above any time value lifted over the bar under it (bar > time > fan)
+		for _, lifted in ipairs(self.wsq_lifted or {}) do
+			if lifted.bx >= f.ax and lifted.ax <= f.bx and f.by > lifted.ay - tooltip_gap then
+				local dy = f.by - (lifted.ay - tooltip_gap)
+				f.ay, f.by = f.ay - dy, f.by - dy
+			end
+		end
+		local spec = {}
+		cursor:zone('primary_down', {ax = f.ax, ay = f.ay, bx = f.bx, by = f.by}, function() end)
+		ass:rect(f.ax, f.ay, f.bx, f.by, {color = bg, opacity = config.opacity.timeline, radius = state.radius})
+		local hovered_item, hovered_rect
+		for i, item in ipairs(f.cluster) do
+			local iax = f.ax + f.pad + (i - 1) * (f.icon + f.pad)
+			local rect = {ax = iax, ay = f.ay + f.pad, bx = iax + f.icon, by = f.ay + f.pad + f.icon}
+			local is_hovered = cursor.x >= rect.ax and cursor.x <= rect.bx and cursor.y >= rect.ay and cursor.y <= rect.by
+			-- leader line from the pictogram to the tag's place on the bar
+			local x1, y1, x2, y2 = (rect.ax + rect.bx) / 2, f.by, item.cx, fay
+			local w = math.max(1, state.scale) / 2
+			ass:new_event()
+			ass:append(string.format('{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H%s&\\1a&H%02X&\\p1}', 'FFFFFF',
+				round(255 - 255 * (is_hovered and 0.9 or 0.45))))
+			ass:append(string.format('m %.1f %.1f l %.1f %.1f l %.1f %.1f l %.1f %.1f{\\p0}',
+				x1 - w, y1, x1 + w, y1, x2 + w, y2, x2 - w, y2))
+			if is_hovered then
+				hovered_item, hovered_rect = item, rect
+				ass:rect(rect.ax - 2, rect.ay - 2, rect.bx + 2, rect.by + 2, {color = fg, opacity = 0.2, radius = state.radius})
+			end
+			local icon = wsq_tags.icon(item.tag)
+			if icon then
+				spec[#spec + 1] = string.format('%d,%d,%d,%d,%.3f,%s', rect.ax, rect.ay, f.icon, f.icon, 1, icon)
+			else
+				ass:txt((rect.ax + rect.bx) / 2, (rect.ay + rect.by) / 2, 5, item.tag.code:sub(1, 4), {
+					size = round(f.icon * 0.3), color = fg,
+				})
+			end
+			cursor:zone('primary_down', rect, function() mp.commandv('seek', item.tag.time, 'absolute+exact') end)
+		end
+		if hovered_rect then
+			ass:tooltip(hovered_rect, wsq_tags.name(hovered_item.tag) .. '  ' .. format_time(hovered_item.tag.time, state.duration), {
+				size = round(self.font_size * wsq_tags.style.name_scale), offset = round(4 * state.scale), margin = tooltip_gap,
+				bold = true, responsive = false,
+			})
+		end
+		-- the fan's pictograms are added to the same overlay as the bar's
+		wsq_frame = wsq_frame or {}
+		local base = wsq_frame[options.tags_overlay_id]
+		local extra = table.concat(spec, '|')
+		if extra ~= '' then
+			wsq_tags.set_overlay((base and base ~= '' and (base .. '|') or '') .. extra)
+		end
+	end
 
 	return ass
 end
