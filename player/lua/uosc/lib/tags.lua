@@ -90,6 +90,8 @@ local STYLE_KEYS = {
 	timeline_auto_pct = {5, 0, 30}, timeline_auto_min = {24, 8, 400}, timeline_auto_max = {96, 8, 400},
 	-- minimum height of the expanded timeline when the file has tags (0 = off)
 	timeline_tags_min = {36, 0, 400},
+	-- pictogram size in the tag picker (t), px before uosc scale
+	picker_size = {56, 16, 256},
 }
 
 function T.load_style()
@@ -330,9 +332,30 @@ function T.save_to_mkv()
 	end
 end
 
+function T.open_list_menu()
+	local items = {}
+	for _, tag in ipairs(T.list) do
+		items[#items + 1] = {
+			title = T.name(tag), hint = format_tag_time(tag.time), wsq_image = T.icon(tag) or nil,
+			value = {'seek', tostring(tag.time), 'absolute+exact'},
+		}
+	end
+	if #items == 0 then items[1] = {title = 'Brak tagów w tym pliku', selectable = false, muted = true} end
+	open_command_menu({type = 'wsq_tags_list', title = 'Tagi w tym pliku', items = items})
+end
+
 function T.open_menu()
 	T.load_config()
 	T.load_style()
+	if options.tags_picker == 'icons' then
+		if Elements.wsq_tag_picker then
+			Elements.wsq_tag_picker:close()
+		else
+			if Menu:is_open() then Menu:close(true) end
+			require('elements/WsqTagPicker'):new() -- Element:init() adds itself to Elements
+		end
+		return
+	end
 	local items = {}
 	if #T.names == 0 then
 		items[#items + 1] = {

@@ -107,6 +107,7 @@ defaults = {
 	tags_icons = '~~/wsq-tags',
 	tags_mkvtoolnix = '',
 	tags_overlay_id = 61,
+	tags_picker = 'icons',
 	-- WsQ cast from Video Hub App
 	vha_cast = true,
 	vha_settings = '',

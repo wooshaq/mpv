@@ -29,6 +29,7 @@ uosc_lua_files = [
     'elements/Updater.lua',
     'elements/Volume.lua',
     'elements/WindowBorder.lua',
+    'elements/WsqTagPicker.lua',
     'lib/ass.lua',
     'lib/buttons.lua',
     'lib/char_conv.lua',
