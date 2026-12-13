@@ -313,7 +313,8 @@ function Menu:update_content_dimensions()
 
 		-- Estimate width of a widest item
 		for _, item in ipairs(menu.items) do
-			local icon_width = item.icon and self.font_size or 0
+			local icon_width = (item.icon and self.font_size or 0)
+				+ (item.wsq_image and (self.item_height + self.item_padding) or 0)
 			item.title_width = text_width(item.title, title_opts)
 			item.hint_width = text_width(item.hint, hint_opts)
 			local spacings_in_item = 1 + (item.title_width > 0 and 1 or 0)
@@ -1308,6 +1309,7 @@ function Menu:render()
 	local ass = assdraw.ass_new()
 	local spacing = self.item_padding
 	local icon_size = self.font_size
+	local wsq_images = {} -- WsQ: pictograms on items (image overlay)
 
 	---@param menu MenuStack
 	---@param x number
@@ -1373,6 +1375,17 @@ function Menu:render()
 			local item_center_y = item_ay + (self.item_height / 2)
 			local item_clip = (item_ay < ay or item_by > by) and scroll_clip or nil
 			local content_ax, content_bx = ax + self.padding + spacing, bx - self.padding - spacing
+
+			-- WsQ: picture on the left of the item (only for fully visible items of the current menu)
+			if item.wsq_image then
+				local size = self.item_height - round(4 * state.scale)
+				local iy = round(item_ay + (self.item_height - size) / 2)
+				if is_current and item_ay >= ay and item_by <= by then
+					wsq_images[#wsq_images + 1] = string.format('%d,%d,%d,%d,%.3f,%s',
+						round(content_ax), iy, size, size, menu_opacity, item.wsq_image)
+				end
+				content_ax = content_ax + size + spacing
+			end
 			local is_selected = menu.selected_index == index
 			local item_rect_hitbox = {
 				ax = item_ax,
@@ -1730,6 +1743,8 @@ function Menu:render()
 		parent_horizontal_index = parent_horizontal_index - 1
 		parent_menu = parent_menu.parent_menu
 	end
+
+	if wsq_overlay_stage then wsq_overlay_stage(options.menu_overlay_id, table.concat(wsq_images, '|')) end
 
 	return ass
 end

@@ -966,9 +966,12 @@ function render()
 		local staged = wsq_frame or {}
 		wsq_frame = nil
 		-- images are drawn above the OSD, so hide them while a menu is open
-		if Elements.menu then staged = {} end
+		if Elements.menu then
+			staged[options.tags_overlay_id], staged[options.cast_overlay_id] = nil, nil
+		end
 		wsq_overlay(options.tags_overlay_id, staged[options.tags_overlay_id] or '')
 		wsq_overlay(options.cast_overlay_id, staged[options.cast_overlay_id] or '')
+		wsq_overlay(options.menu_overlay_id, staged[options.menu_overlay_id] or '')
 	end
 
 	cursor:decide_keybinds()

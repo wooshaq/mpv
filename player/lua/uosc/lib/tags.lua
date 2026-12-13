@@ -1,10 +1,13 @@
 --[[ WsQ: timeline tags ("chapters 2.0")
 
 Mini-events on the timeline, independent of real chapters.
-- Names:   options.tags_config (default ~~/wsq-tags.conf), lines "full name=001"
-- Icons:   options.tags_icons folder (default ~~/wsq-tags), files 001.png or [001].png
+- Names:   options.tags_config (default ~~/wsq-tags.conf), one entry per line:
+             display name = usable name = icon file     (e.g. "Pocałunek = pocalunek = [003b].png")
+             display name = code                        (old form: usable name and icon are the code)
+           Several entries may share a display or usable name with different icons.
+- Icons:   options.tags_icons folder (default ~~/wsq-tags); icon file as written, or <name>.png, [<name>].png
 - Storage: "<video file>.wsqtags" next to the video (wins), or the MKV global tag WSQ_TAGS
-- Format:  one tag per line, "HH:MM:SS.mmm=001"
+- Format:  one tag per line, "HH:MM:SS.mmm=usable|icon" ("|icon" optional, old "HH:MM:SS.mmm=001" still read)
 ]]
 
 wsq_tags = {
@@ -58,9 +61,14 @@ local function parse_tags(text)
 	for line in (text .. '\n'):gmatch('([^\r\n]*)\r?\n') do
 		line = trim(line)
 		if line ~= '' and not line:match('^[#;]') then
-			local time_str, code = line:match('^([%d:%.]+)%s*[=%s]%s*(%S+)')
+			local time_str, rest = line:match('^([%d:%.]+)%s*[=%s]%s*(.-)%s*$')
 			local time = time_str and parse_time(time_str)
-			if time and code then list[#list + 1] = {time = time, code = code} end
+			if time and rest and rest ~= '' then
+				local usable, icon = rest:match('^(.-)%s*|%s*(.-)$')
+				usable = usable or rest
+				if icon == '' then icon = nil end
+				list[#list + 1] = {time = time, code = usable, icon = icon}
+			end
 		end
 	end
 	table.sort(list, function(a, b) return a.time < b.time end)
@@ -68,8 +76,10 @@ local function parse_tags(text)
 end
 
 local function serialize_tags()
-	local lines = {'# mpv WsQ tags: HH:MM:SS.mmm=code'}
-	for _, tag in ipairs(T.list) do lines[#lines + 1] = format_tag_time(tag.time) .. '=' .. tag.code end
+	local lines = {'# mpv WsQ tags: HH:MM:SS.mmm=usable name|icon file'}
+	for _, tag in ipairs(T.list) do
+		lines[#lines + 1] = format_tag_time(tag.time) .. '=' .. tag.code .. (tag.icon and ('|' .. tag.icon) or '')
+	end
 	return table.concat(lines, '\n') .. '\n'
 end
 
@@ -99,37 +109,69 @@ function T.load_style()
 end
 
 function T.load_config()
-	T.names, T.name_by_code, T.icon_cache = {}, {}, {}
+	T.names, T.icon_cache = {}, {}
 	local text = read_all(expand(options.tags_config))
 	if not text then return end
 	text = text:gsub('^\239\187\191', '') -- UTF-8 BOM
 	for line in (text .. '\n'):gmatch('([^\r\n]*)\r?\n') do
 		line = trim(line)
 		if line ~= '' and not line:match('^[#;]') then
-			local name, code = line:match('^(.-)%s*=%s*(%S+)$')
-			if name and name ~= '' then
-				T.names[#T.names + 1] = {name = name, code = code}
-				T.name_by_code[code] = name
+			local parts = split(line, '%s*=%s*')
+			for i, part in ipairs(parts) do parts[i] = trim(part) end
+			local display, usable, icon
+			if #parts >= 3 then
+				display, usable, icon = parts[1], parts[2], parts[3]
+			elseif #parts == 2 then
+				display, usable, icon = parts[1], parts[2], parts[2]
+			end
+			if display and display ~= '' and usable and usable ~= '' then
+				T.names[#T.names + 1] = {name = display, code = usable, icon = icon ~= '' and icon or usable}
 			end
 		end
 	end
 end
 
----@param code string
-function T.name(code) return T.name_by_code[code] or code end
+-- Config entry for a tag: same usable name and icon, else the first with that usable name.
+local function entry_of(tag)
+	local first
+	for _, entry in ipairs(T.names) do
+		if entry.code == tag.code then
+			if not tag.icon or entry.icon == tag.icon then return entry end
+			first = first or entry
+		end
+	end
+	return first
+end
 
----@param code string
-function T.icon(code)
-	if T.icon_cache[code] == nil then
+---@param tag {code: string, icon?: string}
+function T.name(tag)
+	local entry = entry_of(tag)
+	return entry and entry.name or tag.code
+end
+
+---@param icon string file name (with or without extension) or a bare name
+function T.icon_path(icon)
+	if not icon or icon == '' then return false end
+	if T.icon_cache[icon] == nil then
 		local dir = expand(options.tags_icons)
 		local found = false
-		for _, file in ipairs({code .. '.png', '[' .. code .. '].png'}) do
-			local path = join_path(dir, file)
+		local candidates = {icon}
+		if not icon:lower():match('%.[%a]+$') then
+			candidates = {icon .. '.png', '[' .. icon .. '].png', icon .. '.jpg', icon .. '.webp'}
+		end
+		for _, file in ipairs(candidates) do
+			local path = file:match('^%a:[/\\]') and file or join_path(dir, file)
 			if file_exists(path) then found = path break end
 		end
-		T.icon_cache[code] = found
+		T.icon_cache[icon] = found
 	end
-	return T.icon_cache[code]
+	return T.icon_cache[icon]
+end
+
+---@param tag {code: string, icon?: string}
+function T.icon(tag)
+	local entry = entry_of(tag)
+	return T.icon_path(tag.icon or (entry and entry.icon) or tag.code)
 end
 
 local function metadata_tags()
@@ -173,13 +215,16 @@ function T.save()
 	return true
 end
 
----@param code string
-function T.add(code, time)
+---@param code string usable name
+---@param icon? string icon file
+function T.add(code, icon, time)
 	time = time or state.time or mp.get_property_native('time-pos')
 	if not time then return end
-	T.list[#T.list + 1] = {time = time, code = code}
+	if icon == '' then icon = nil end
+	local tag = {time = time, code = code, icon = icon}
+	T.list[#T.list + 1] = tag
 	table.sort(T.list, function(a, b) return a.time < b.time end)
-	if T.save() then mp.osd_message('Tag: ' .. T.name(code) .. ' @ ' .. format_tag_time(time)) end
+	if T.save() then mp.osd_message('Tag: ' .. T.name(tag) .. ' @ ' .. format_tag_time(time)) end
 	request_render()
 end
 
@@ -200,7 +245,7 @@ function T.remove_nearest()
 		return
 	end
 	table.remove(T.list, index)
-	if T.save() then mp.osd_message('Usunięto tag: ' .. T.name(tag.code) .. ' @ ' .. format_tag_time(tag.time)) end
+	if T.save() then mp.osd_message('Usunięto tag: ' .. T.name(tag) .. ' @ ' .. format_tag_time(tag.time)) end
 	request_render()
 end
 
@@ -280,18 +325,21 @@ function T.open_menu()
 	local items = {}
 	if #T.names == 0 then
 		items[#items + 1] = {
-			title = 'Brak nazw w ' .. options.tags_config, hint = 'pełna nazwa=001', selectable = false, muted = true,
+			title = 'Brak nazw w ' .. options.tags_config, hint = 'nazwa = użytkowa = ikona.png', selectable = false,
+			muted = true,
 		}
 	end
 	for _, entry in ipairs(T.names) do
 		items[#items + 1] = {
-			title = entry.name, hint = entry.code, value = {'script-message-to', 'uosc', 'wsq-tag-add', entry.code},
+			title = entry.name, hint = entry.code ~= entry.name and entry.code or nil,
+			wsq_image = T.icon_path(entry.icon) or nil,
+			value = {'script-message-to', 'uosc', 'wsq-tag-add', entry.code, entry.icon or ''},
 		}
 	end
 	local list_items = {}
 	for _, tag in ipairs(T.list) do
 		list_items[#list_items + 1] = {
-			title = T.name(tag.code), hint = format_tag_time(tag.time),
+			title = T.name(tag), hint = format_tag_time(tag.time), wsq_image = T.icon(tag) or nil,
 			value = {'seek', tostring(tag.time), 'absolute+exact'},
 		}
 	end
@@ -336,7 +384,7 @@ mp.register_event('end-file', function()
 	T.list, T.source, T.sidecar = {}, nil, nil
 	T.clear_overlay()
 end)
-mp.register_script_message('wsq-tag-add', function(code) T.add(code) end)
+mp.register_script_message('wsq-tag-add', function(code, icon) T.add(code, icon) end)
 mp.register_script_message('wsq-tag-remove', function() T.remove_nearest() end)
 mp.register_script_message('wsq-tag-save-mkv', function() T.save_to_mkv() end)
 mp.register_script_message('wsq-tag-menu', function() T.open_menu() end)

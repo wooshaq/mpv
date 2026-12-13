@@ -112,6 +112,7 @@ defaults = {
 	vha_settings = '',
 	vha_hub = '',
 	cast_overlay_id = 62,
+	menu_overlay_id = 63,
 	cast_online = true,
 	cast_cache = '~~/cache/wsq-cast',
 }

@@ -395,7 +395,7 @@ function Timeline:render()
 						bx = round(cx - icon_size / 2) + icon_size, by = icon_y + icon_size, tag = tag,
 					}
 					tag_boxes[#tag_boxes + 1] = box
-					local icon = wsq_tags.icon(tag.code)
+					local icon = wsq_tags.icon(tag)
 					if icon then
 						spec[#spec + 1] = string.format('%d,%d,%d,%d,%.3f,%s',
 							box.ax, box.ay, icon_size, icon_size, text_opacity, icon)
@@ -553,7 +553,7 @@ function Timeline:render()
 
 		-- WsQ: full name of the hovered tag
 		if hovered_tag then
-			tooltip_anchor = ass:tooltip(tooltip_anchor, wsq_tags.name(hovered_tag.code), {
+			tooltip_anchor = ass:tooltip(tooltip_anchor, wsq_tags.name(hovered_tag), {
 				size = round(self.font_size * wsq_tags.style.name_scale), offset = tooltip_gap, margin = tooltip_gap,
 				bold = true, responsive = false,
 			})
