@@ -142,6 +142,7 @@ static const m_option_t mp_vo_opt_list[] = {
     {"autofit-larger", OPT_SIZE_BOX(autofit_larger), .force_update = true},
     {"autofit-smaller", OPT_SIZE_BOX(autofit_smaller), .force_update = true},
     {"auto-window-resize", OPT_BOOL(auto_window_resize)},
+    {"remember-window", OPT_BOOL(wsq_remember_window)},
     {"window-scale", OPT_DOUBLE(window_scale), M_RANGE(0.001, 100), .force_update = true},
     {"window-minimized", OPT_BOOL(window_minimized)},
     {"window-maximized", OPT_BOOL(window_maximized)},
@@ -271,7 +272,8 @@ const struct m_sub_options vo_sub_opts = {
         .panscan = 0.0f,
         .scale_x = 1.0f,
         .scale_y = 1.0f,
-        .auto_window_resize = true,
+        .auto_window_resize = false, // WsQ: keep the window size the user set
+        .wsq_remember_window = true,
         .keepaspect = true,
         .keepaspect_window = true,
         .native_fs = true,
@@ -583,6 +585,7 @@ static const m_option_t mp_opts[] = {
     {"load-positioning", OPT_BOOL(lua_load_positioning), .flags = UPDATE_BUILTIN_SCRIPTS},
     {"load-commands", OPT_BOOL(lua_load_commands), .flags = UPDATE_BUILTIN_SCRIPTS},
     {"load-context-menu", OPT_BOOL(lua_load_context_menu), .flags = UPDATE_BUILTIN_SCRIPTS},
+    {"load-uosc", OPT_BOOL(lua_load_uosc), .flags = UPDATE_BUILTIN_SCRIPTS},
 #endif
 
 // ------------------------- stream options --------------------
@@ -1026,7 +1029,7 @@ static const struct MPOpts mp_default_opts = {
     .osd_on_seek = 1,
     .osd_duration = 1000,
 #if HAVE_LUA
-    .lua_load_osc = true,
+    .lua_load_osc = false, // WsQ: replaced by built-in uosc
     .lua_load_ytdl = true,
     .lua_ytdl_format = NULL,
     .lua_ytdl_raw_options = NULL,
@@ -1038,6 +1041,7 @@ static const struct MPOpts mp_default_opts = {
     .lua_load_commands = true,
 #ifndef _WIN32
     .lua_load_context_menu = true,
+    .lua_load_uosc = true, // WsQ: uosc is the main OSC
 #endif
 #endif
     .auto_load_scripts = true,
@@ -1090,7 +1094,7 @@ static const struct MPOpts mp_default_opts = {
     .playback_pitch = 1.,
     .pitch_correction = true,
     .audiofile_auto = -1,
-    .osd_bar_visible = true,
+    .osd_bar_visible = false, // WsQ: uosc shows its own bars
     .screenshot_template = "mpv-shot%n",
     .play_dir = 1,
     .media_controls = true,

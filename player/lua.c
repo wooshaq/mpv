@@ -98,6 +98,26 @@ static const char * const builtin_lua_scripts[][2] = {
     {0}
 };
 
+// WsQ: uosc modules. They are only registered for the built-in "@uosc.lua"
+// script, so user scripts with their own lib/... modules are not affected.
+static const char * const builtin_uosc_scripts[][2] = {
+#include "player/lua/uosc_modules.h"
+    {0}
+};
+
+static const char *find_builtin(const char *name)
+{
+    for (int n = 0; builtin_lua_scripts[n][0]; n++) {
+        if (strcmp(name, builtin_lua_scripts[n][0]) == 0)
+            return builtin_lua_scripts[n][1];
+    }
+    for (int n = 0; builtin_uosc_scripts[n][0]; n++) {
+        if (strcmp(name, builtin_uosc_scripts[n][0]) == 0)
+            return builtin_uosc_scripts[n][1];
+    }
+    return NULL;
+}
+
 // Represents a loaded script. Each has its own Lua state.
 struct script_ctx {
     const char *name;
@@ -251,14 +271,12 @@ static int load_builtin(lua_State *L)
 {
     const char *name = luaL_checkstring(L, 1);
     const char *dispname = mp_tprintf(80, "@%s", name);
-    for (int n = 0; builtin_lua_scripts[n][0]; n++) {
-        if (strcmp(name, builtin_lua_scripts[n][0]) == 0) {
-            const char *script = builtin_lua_scripts[n][1];
-            if (luaL_loadbuffer(L, script, strlen(script), dispname))
-                lua_error(L);
-            lua_call(L, 0, 1);
-            return 1;
-        }
+    const char *script = find_builtin(name);
+    if (script) {
+        if (luaL_loadbuffer(L, script, strlen(script), dispname))
+            lua_error(L);
+        lua_call(L, 0, 1);
+        return 1;
     }
     luaL_error(L, "builtin module '%s' not found", name);
     return 0;
@@ -407,6 +425,12 @@ static int run_lua(lua_State *L)
     for (int n = 0; builtin_lua_scripts[n][0]; n++) {
         lua_pushcfunction(L, load_builtin); // package preload load_builtin
         lua_setfield(L, -2, builtin_lua_scripts[n][0]);
+    }
+    if (ctx->filename && strcmp(ctx->filename, "@uosc.lua") == 0) {
+        for (int n = 0; builtin_uosc_scripts[n][0]; n++) {
+            lua_pushcfunction(L, load_builtin);
+            lua_setfield(L, -2, builtin_uosc_scripts[n][0]);
+        }
     }
     lua_pop(L, 2); // -
 

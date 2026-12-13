@@ -31,6 +31,8 @@
 
 #include "options/m_config.h"
 #include "options/options.h"
+#include "options/path.h"
+#include "misc/path_utils.h"
 #include "player/client.h"
 #include "input/keycodes.h"
 #include "input/input.h"
@@ -125,6 +127,8 @@ struct vo_w32_state {
 
     RECT current_rect; // client rect of the window
     RECT windowed_rect; // client rect of the window, when windowed.
+    RECT wsq_saved_rect; // WsQ: windowed client rect from the last session
+    bool wsq_have_saved;
 
     POINT max_track_size;
 
@@ -1005,6 +1009,68 @@ static bool fit_rect_size(struct vo_w32_state *w32, RECT *rc, long n_w, long n_h
 
 // If the window is bigger than the desktop, shrink to fit with same center.
 // Also, if the top edge is above the working area, move down to align.
+// WsQ: remember the windowed position and size between sessions.
+// The file holds the client rect (screen coordinates) of the window as it was
+// last seen *windowed*, so closing in fullscreen or maximized still restores a
+// normal window next time.
+static char *wsq_window_file(void *ta_ctx, struct vo_w32_state *w32)
+{
+    return mp_get_user_path(ta_ctx, w32->vo->global, "~~home/wsq-window.txt");
+}
+
+static bool wsq_can_remember(struct vo_w32_state *w32)
+{
+    struct mp_vo_opts *o = w32->opts;
+    return o->wsq_remember_window && !w32->parent && !o->geometry.wh_valid &&
+           !o->geometry.xy_valid && !o->autofit.wh_valid;
+}
+
+static void wsq_load_window(struct vo_w32_state *w32)
+{
+    w32->wsq_have_saved = false;
+    if (!wsq_can_remember(w32))
+        return;
+    void *tmp = talloc_new(NULL);
+    char *file = wsq_window_file(tmp, w32);
+    FILE *f = file ? fopen(file, "r") : NULL;
+    long x, y, w, h;
+    if (f && fscanf(f, "%ld %ld %ld %ld", &x, &y, &w, &h) == 4 &&
+        w >= 64 && h >= 64 && w < 32768 && h < 32768)
+    {
+        RECT rc = { x, y, x + w, y + h };
+        // Only restore onto a monitor that still exists.
+        if (MonitorFromRect(&rc, MONITOR_DEFAULTTONULL)) {
+            w32->wsq_saved_rect = rc;
+            w32->wsq_have_saved = true;
+            MP_VERBOSE(w32, "WsQ: restoring window %ld:%ld %ldx%ld\n", x, y, w, h);
+        }
+    }
+    if (f)
+        fclose(f);
+    talloc_free(tmp);
+}
+
+static void wsq_save_window(struct vo_w32_state *w32)
+{
+    if (!w32->window_bounds_initialized || !wsq_can_remember(w32))
+        return;
+    RECT rc = w32->windowed_rect;
+    if (rect_w(rc) < 64 || rect_h(rc) < 64)
+        return;
+    void *tmp = talloc_new(NULL);
+    char *file = wsq_window_file(tmp, w32);
+    if (file) {
+        mp_mkdirp(bstrto0(tmp, mp_dirname(file)));
+        FILE *f = fopen(file, "w");
+        if (f) {
+            fprintf(f, "%ld %ld %ld %ld\n", (long)rc.left, (long)rc.top,
+                    (long)rect_w(rc), (long)rect_h(rc));
+            fclose(f);
+        }
+    }
+    talloc_free(tmp);
+}
+
 static void fit_rect_on_screen(struct vo_w32_state *w32, RECT *rc)
 {
     RECT screen = get_working_area(w32);
@@ -1396,6 +1462,7 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam,
         break;
     case WM_EXITSIZEMOVE:
         w32->moving = false;
+        wsq_save_window(w32);
         break;
     case WM_SIZE: {
         const int w = LOWORD(lParam), h = HIWORD(lParam);
@@ -1974,6 +2041,12 @@ static void window_resize(struct vo_w32_state *w32)
             fit_rect_on_screen(w32, &client_rect);
     }
 
+    // WsQ: first window of the session opens where the last one was left.
+    if (!w32->window_bounds_initialized && w32->wsq_have_saved) {
+        client_rect = w32->wsq_saved_rect;
+        w32->windowed_rect = client_rect;
+    }
+
     w32->pending_resize = w32->opts->window_minimized ||
                           w32->opts->window_maximized || w32->current_fs;
     if (w32->pending_resize && w32->window_bounds_initialized)
@@ -2171,6 +2244,8 @@ static MP_THREAD_VOID gui_thread(void *ptr)
 
     if (w32->parent)
         EnableWindow(w32->window, 0);
+
+    wsq_load_window(w32);
 
     w32->cursor_visible = true;
     w32->moving = false;
@@ -2563,6 +2638,8 @@ static void do_terminate(void *ptr)
 {
     struct vo_w32_state *w32 = ptr;
     w32->terminate = true;
+
+    wsq_save_window(w32);
 
     if (!w32->destroyed)
         DestroyWindow(w32->window);

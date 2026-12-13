@@ -61,6 +61,7 @@ typedef struct mp_vo_opts {
     double window_scale;
 
     bool auto_window_resize;
+    bool wsq_remember_window;
     bool recenter;
     bool keepaspect;
     bool keepaspect_window;
@@ -202,6 +203,7 @@ typedef struct MPOpts {
     bool lua_load_positioning;
     bool lua_load_commands;
     bool lua_load_context_menu;
+    bool lua_load_uosc;
 
     bool auto_load_scripts;
 

@@ -150,6 +150,10 @@ static int64_t mp_load_script(struct MPContext *mpctx, const char *fname)
             }
         }
         script_name = script_name_from_filename(tmp, fname);
+        // WsQ: built-in uosc keeps its data (intl, char-conv, bin/ziggy)
+        // in the "uosc" folder next to mpv.exe.
+        if (strcmp(fname, "@uosc.lua") == 0)
+            path = mp_get_user_path(tmp, mpctx->global, "~~exe_dir/uosc");
     }
 
     if (!backend) {
@@ -274,6 +278,21 @@ void mp_load_builtin_scripts(struct MPContext *mpctx)
     struct m_config_option *co = m_config_get_co(mpctx->mconfig, bstr0("d3d11-exclusive-fs"));
     bool context_menu = mpctx->opts->lua_load_context_menu || (co && *(bool *)co->data);
     load_builtin_script(mpctx, 8, context_menu, "@context_menu.lua");
+
+    // WsQ: uosc is the main OSC. If the user installed uosc in their own
+    // scripts folder, that copy wins and the built-in one stays off.
+    bool uosc = mpctx->opts->lua_load_uosc;
+    if (uosc && mpctx->opts->auto_load_scripts) {
+        void *tmp = talloc_new(NULL);
+        if (mp_find_config_file(tmp, mpctx->global, "scripts/uosc") ||
+            mp_find_config_file(tmp, mpctx->global, "scripts/uosc.lua"))
+        {
+            MP_VERBOSE(mpctx, "User uosc found, built-in uosc not loaded.\n");
+            uosc = false;
+        }
+        talloc_free(tmp);
+    }
+    load_builtin_script(mpctx, 9, uosc, "@uosc.lua");
 }
 
 bool mp_load_scripts(struct MPContext *mpctx)
