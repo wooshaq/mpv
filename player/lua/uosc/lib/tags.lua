@@ -88,6 +88,8 @@ local STYLE_KEYS = {
 	icon_scale = {1, 0.2, 5}, time_scale = {1, 0.2, 5}, hover_time_scale = {1, 0.2, 5}, name_scale = {1, 0.2, 5},
 	-- expanded timeline height as % of the window height (0 = fixed size from uosc.conf), clamped to px
 	timeline_auto_pct = {5, 0, 30}, timeline_auto_min = {24, 8, 400}, timeline_auto_max = {96, 8, 400},
+	-- minimum height of the expanded timeline when the file has tags (0 = off)
+	timeline_tags_min = {36, 0, 400},
 }
 
 function T.load_style()
@@ -103,6 +105,7 @@ function T.load_style()
 	end
 	local changed = not T.style or T.style.timeline_auto_pct ~= style.timeline_auto_pct
 		or T.style.timeline_auto_min ~= style.timeline_auto_min or T.style.timeline_auto_max ~= style.timeline_auto_max
+		or T.style.timeline_tags_min ~= style.timeline_tags_min
 	T.style = style
 	if changed and Elements then Elements:maybe('timeline', 'update_dimensions') end
 	request_render()
@@ -181,6 +184,11 @@ local function metadata_tags()
 	end
 end
 
+local function refresh_timeline_size()
+	if Elements then Elements:maybe('timeline', 'update_dimensions') end
+end
+T.refresh_timeline_size = refresh_timeline_size
+
 function T.load_for_file()
 	T.list, T.source, T.sidecar = {}, nil, nil
 	local path = mp.get_property_native('path')
@@ -195,6 +203,7 @@ function T.load_for_file()
 		local text = metadata_tags()
 		if text then T.list, T.source = parse_tags(text), 'mkv' end
 	end
+	refresh_timeline_size()
 	request_render()
 end
 
@@ -224,6 +233,7 @@ function T.add(code, icon, time)
 	local tag = {time = time, code = code, icon = icon}
 	T.list[#T.list + 1] = tag
 	table.sort(T.list, function(a, b) return a.time < b.time end)
+	refresh_timeline_size()
 	if T.save() then mp.osd_message('Tag: ' .. T.name(tag) .. ' @ ' .. format_tag_time(time)) end
 	request_render()
 end
@@ -245,6 +255,7 @@ function T.remove_nearest()
 		return
 	end
 	table.remove(T.list, index)
+	refresh_timeline_size()
 	if T.save() then mp.osd_message('Usunięto tag: ' .. T.name(tag) .. ' @ ' .. format_tag_time(tag.time)) end
 	request_render()
 end
@@ -382,6 +393,7 @@ end)
 mp.register_script_message('wsq-tag-reload-style', function() T.load_style() end)
 mp.register_event('end-file', function()
 	T.list, T.source, T.sidecar = {}, nil, nil
+	refresh_timeline_size()
 	T.clear_overlay()
 end)
 mp.register_script_message('wsq-tag-add', function(code, icon) T.add(code, icon) end)

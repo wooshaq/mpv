@@ -55,6 +55,10 @@ function Timeline:update_dimensions()
 		local min = math.max(self.size, style.timeline_auto_min)
 		self.size = clamp(min, auto, math.max(min, style.timeline_auto_max))
 	end
+	-- WsQ: a bit taller when the file has tags, so pictograms stay readable in small windows
+	if style and #wsq_tags.list > 0 and style.timeline_tags_min > 0 then
+		self.size = math.max(self.size, round(style.timeline_tags_min))
+	end
 	self.top_border = round(options.timeline_border * state.scale)
 	self.line_width = round(options.timeline_line_width * state.scale)
 	self.progress_line_width = round(options.progress_line_width * state.scale)
