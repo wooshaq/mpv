@@ -129,6 +129,7 @@ struct vo_w32_state {
     RECT windowed_rect; // client rect of the window, when windowed.
     RECT wsq_saved_rect; // WsQ: windowed client rect from the last session
     bool wsq_have_saved;
+    bool wsq_restoring;  // until the forced resize after the first ShowWindow
 
     POINT max_track_size;
 
@@ -1042,6 +1043,7 @@ static void wsq_load_window(struct vo_w32_state *w32)
         if (MonitorFromRect(&rc, MONITOR_DEFAULTTONULL)) {
             w32->wsq_saved_rect = rc;
             w32->wsq_have_saved = true;
+            w32->wsq_restoring = true;
             MP_VERBOSE(w32, "WsQ: restoring window %ld:%ld %ldx%ld\n", x, y, w, h);
         }
     }
@@ -2042,7 +2044,9 @@ static void window_resize(struct vo_w32_state *w32)
     }
 
     // WsQ: first window of the session opens where the last one was left.
-    if (!w32->window_bounds_initialized && w32->wsq_have_saved) {
+    // Also during mpv's extra forced resize right after the window is first
+    // shown, which would otherwise centre it again.
+    if (w32->wsq_restoring && w32->wsq_have_saved) {
         client_rect = w32->wsq_saved_rect;
         w32->windowed_rect = client_rect;
     }
@@ -2083,6 +2087,9 @@ set_pos_done:
         w32->pending_reset_size = true;
         w32->force_pos = true;
         window_resize(w32);
+        w32->wsq_restoring = false;
+    } else {
+        w32->wsq_restoring = false;
     }
 
 finish:
