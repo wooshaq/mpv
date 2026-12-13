@@ -386,6 +386,9 @@ function Timeline:render()
 	-- WsQ: timeline tags. Expanded timeline: pictograms (PNG overlay via the
 	-- wsq-icons command). Minimized progress bar: thin ticks above the bar.
 	local tag_boxes, hovered_tag = {}, nil
+	-- Tag x from its time only: t2x() shifts everything past the playhead by the line's width,
+	-- which made pictograms jump by a pixel when the progress line passed them.
+	local function tag_x(time) return round(time_ax + (time_width + line_width) * time / state.duration) end
 	if #wsq_tags.list > 0 and state.duration and state.duration > 0 then
 		if text_opacity > 0 then
 			local icon_size = math.max(8, round(foreground_size * 0.8 * wsq_tags.style.icon_scale))
@@ -393,7 +396,7 @@ function Timeline:render()
 			local spec = {}
 			for _, tag in ipairs(wsq_tags.list) do
 				if tag.time >= 0 and tag.time <= state.duration then
-					local cx = t2x(tag.time)
+					local cx = tag_x(tag.time)
 					local box = {
 						ax = round(cx - icon_size / 2), ay = icon_y,
 						bx = round(cx - icon_size / 2) + icon_size, by = icon_y + icon_size, tag = tag,
@@ -433,7 +436,7 @@ function Timeline:render()
 			local tick_w = math.max(1, round(state.scale))
 			local tick_h = math.max(2, round(2 * state.scale))
 			for _, tag in ipairs(wsq_tags.list) do
-				local x = round(t2x(tag.time))
+				local x = round(tag_x(tag.time))
 				ass:rect(x, fay - tick_h, x + tick_w, fay + 1, {color = 'ffffff', opacity = 1})
 			end
 		end
@@ -523,7 +526,7 @@ function Timeline:render()
 	-- Hovered time and chapter
 	local rendered_thumbnail = false
 	if (self.proximity_raw == 0 or self.pressed or hovered_chapter or hovered_tag) and not Elements:v('speed', 'dragging') then
-		local cursor_x = hovered_chapter and t2x(hovered_chapter.time) or hovered_tag and t2x(hovered_tag.time) or cursor.x
+		local cursor_x = hovered_chapter and t2x(hovered_chapter.time) or hovered_tag and tag_x(hovered_tag.time) or cursor.x
 		local hovered_seconds = hovered_chapter and hovered_chapter.time or hovered_tag and hovered_tag.time
 			or self:get_time_at_x(cursor.x)
 
