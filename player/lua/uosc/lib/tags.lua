@@ -2,7 +2,8 @@
 
 Mini-events on the timeline, independent of real chapters.
 - Names:   options.tags_config (default ~~/wsq-tags.conf), one entry per line:
-             display name = usable name = icon file     (e.g. "Pocałunek = pocalunek = [003b].png")
+             display name = usable name = icon file [= group]   (e.g. "Pocałunek = pocalunek = [003b].png = A")
+           Overlapping pictograms are grouped on the timeline only with ones of the same group.
              display name = code                        (old form: usable name and icon are the code)
            Several entries may share a display or usable name with different icons.
 - Icons:   options.tags_icons folder (default ~~/wsq-tags); icon file as written, or <name>.png, [<name>].png
@@ -125,14 +126,16 @@ function T.load_config()
 		if line ~= '' and not line:match('^[#;]') then
 			local parts = split(line, '%s*=%s*')
 			for i, part in ipairs(parts) do parts[i] = trim(part) end
-			local display, usable, icon
+			local display, usable, icon, group
 			if #parts >= 3 then
-				display, usable, icon = parts[1], parts[2], parts[3]
+				display, usable, icon, group = parts[1], parts[2], parts[3], parts[4]
 			elseif #parts == 2 then
 				display, usable, icon = parts[1], parts[2], parts[2]
 			end
 			if display and display ~= '' and usable and usable ~= '' then
-				T.names[#T.names + 1] = {name = display, code = usable, icon = icon ~= '' and icon or usable}
+				T.names[#T.names + 1] = {
+					name = display, code = usable, icon = icon ~= '' and icon or usable, group = group or '',
+				}
 			end
 		end
 	end
@@ -148,6 +151,12 @@ local function entry_of(tag)
 		end
 	end
 	return first
+end
+
+---@param tag {code: string, icon?: string}
+function T.group(tag)
+	local entry = entry_of(tag)
+	return entry and entry.group or ''
 end
 
 ---@param tag {code: string, icon?: string}

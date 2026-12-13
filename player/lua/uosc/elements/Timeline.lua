@@ -403,24 +403,47 @@ function Timeline:render()
 			-- group_distance x icon width to it); a group shows that pictogram with a count badge.
 			-- Measured from the first one, not chained, so dense runs split into several groups.
 			local group_distance = icon_size * (wsq_tags.style.group_distance or 1)
-			local clusters = {}
+			-- Only tags of the same group (4th field in wsq-tags.conf) are merged.
+			local clusters, last_of_group = {}, {}
 			for _, tag in ipairs(wsq_tags.list) do
 				if tag.time >= 0 and tag.time <= state.duration then
 					local item = {tag = tag, cx = tag_x(tag.time)}
-					local last = clusters[#clusters]
+					local group = wsq_tags.group(tag)
+					local last = last_of_group[group]
 					if last and item.cx - last[1].cx < group_distance then
 						last[#last + 1] = item
 					else
-						clusters[#clusters + 1] = {item}
+						local cluster = {item}
+						clusters[#clusters + 1] = cluster
+						last_of_group[group] = cluster
 					end
 				end
+			end
+
+			-- Groups of different types can land on the same spot: place them side by side
+			-- (forward pass pushes right, backward pass keeps them inside the bar).
+			table.sort(clusters, function(a, b) return a[1].cx < b[1].cx end)
+			for i, cluster in ipairs(clusters) do
+				local prev = clusters[i - 1]
+				cluster.x = prev and math.max(cluster[1].cx, prev.x + icon_size) or cluster[1].cx
+			end
+			local right_limit = bbx - icon_size / 2
+			for i = #clusters, 1, -1 do
+				local nxt = clusters[i + 1]
+				local limit = nxt and (nxt.x - icon_size) or right_limit
+				if clusters[i].x > limit then clusters[i].x = math.max(clusters[i][1].cx - icon_size * 4, limit) end
 			end
 
 			local fan_open_key = self.wsq_fan_key
 			self.wsq_fan_key = nil
 			for _, cluster in ipairs(clusters) do
 				local first = cluster[1]
-				local cx, tag = first.cx, first.tag
+				local cx, tag = round(cluster.x), first.tag
+				if cx ~= first.cx then
+					-- moved aside: mark the real place on the bottom edge
+					local mx = round(first.cx) - 0.5
+					ass:rect(mx, fby - round(3 * state.scale), mx + tick_w, fby, {color = 'ffffff', opacity = text_opacity})
+				end
 				local box = {
 					ax = round(cx - icon_size / 2), ay = icon_y,
 					bx = round(cx - icon_size / 2) + icon_size, by = icon_y + icon_size, tag = tag,
