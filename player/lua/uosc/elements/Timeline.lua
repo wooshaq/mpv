@@ -399,14 +399,16 @@ function Timeline:render()
 			local tick_w = math.max(1, round(state.scale))
 			local spec = {}
 
-			-- Group tags whose pictograms would overlap (each next one closer than an icon width
-			-- to the previous one); a group shows its first pictogram with a count badge.
+			-- Group tags whose pictograms would cover the group's first pictogram (closer than
+			-- group_distance x icon width to it); a group shows that pictogram with a count badge.
+			-- Measured from the first one, not chained, so dense runs split into several groups.
+			local group_distance = icon_size * (wsq_tags.style.group_distance or 1)
 			local clusters = {}
 			for _, tag in ipairs(wsq_tags.list) do
 				if tag.time >= 0 and tag.time <= state.duration then
 					local item = {tag = tag, cx = tag_x(tag.time)}
 					local last = clusters[#clusters]
-					if last and item.cx - last[#last].cx < icon_size then
+					if last and item.cx - last[1].cx < group_distance then
 						last[#last + 1] = item
 					else
 						clusters[#clusters + 1] = {item}

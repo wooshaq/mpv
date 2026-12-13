@@ -92,6 +92,8 @@ local STYLE_KEYS = {
 	timeline_tags_min = {36, 0, 400},
 	-- pictogram size in the tag picker (t), px before uosc scale
 	picker_size = {56, 16, 256},
+	-- tags closer than this many icon widths to a group's first one join the group (0 = never group)
+	group_distance = {1, 0, 3},
 }
 
 function T.load_style()
