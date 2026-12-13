@@ -392,6 +392,11 @@ function Timeline:render()
 					if icon then
 						spec[#spec + 1] = string.format('%d,%d,%d,%d,%.3f,%s',
 							box.ax, box.ay, icon_size, icon_size, text_opacity, icon)
+						-- thin marker line above and below the pictogram
+						local lx = round(cx) - 0.5
+						local tick_w = math.max(1, round(state.scale))
+						ass:rect(lx, fay, lx + tick_w, box.ay, {color = 'ffffff', opacity = text_opacity})
+						ass:rect(lx, box.by, lx + tick_w, fby, {color = 'ffffff', opacity = text_opacity})
 					else
 						-- No PNG for this code: small marker so the tag is still visible
 						ass:rect(cx - 1, fay + 2, cx + 1, fby - 2, {color = fg, opacity = text_opacity * 0.8})
@@ -460,14 +465,19 @@ function Timeline:render()
 			end
 			return false
 		end
-		local lifted_y = bay - round(self.font_size * 0.65) - tooltip_gap
-		local function draw_lifted(x, align, timestamp)
+		-- Lifted value is drawn in a pill like the hovered-time tooltip.
+		local function draw_lifted(ax, bx, timestamp)
 			local opts = {
-				size = self.font_size, opacity = text_opacity, color = fg, border = options.text_border * state.scale,
-				border_color = bg,
+				size = self.font_size, offset = tooltip_gap, margin = tooltip_gap, responsive = false,
+				timestamp = options.time_precision > 0, width_overwrite = bx - ax,
 			}
-			local func = options.time_precision > 0 and ass.timestamp or ass.txt
-			func(ass, x, lifted_y, align, timestamp, opts)
+			local box = ass:tooltip({ax = ax, ay = bay, bx = bx, by = bby}, timestamp, opts)
+			local padding_x = round(self.font_size / 3)
+			local cx = clamp(tooltip_gap + (bx - ax) / 2 + padding_x, (ax + bx) / 2,
+				display.width - tooltip_gap - (bx - ax) / 2 - padding_x)
+			self.wsq_lifted[#self.wsq_lifted + 1] = {
+				ax = cx - (bx - ax) / 2 - padding_x, bx = cx + (bx - ax) / 2 + padding_x, ay = box.ay,
+			}
 		end
 
 		-- Elapsed time
@@ -475,8 +485,7 @@ function Timeline:render()
 			local x = bax + spacing
 			local width = timestamp_width(state.time_human, time_opts)
 			if overlaps_tag(x, x + width) then
-				draw_lifted(x, 4, state.time_human)
-				self.wsq_lifted[#self.wsq_lifted + 1] = {ax = x, bx = x + width}
+				draw_lifted(x, x + width, state.time_human)
 			else
 				draw_timeline_timestamp(x, fcy, 4, state.time_human, time_opts)
 			end
@@ -487,8 +496,7 @@ function Timeline:render()
 			local x = bbx - spacing
 			local width = timestamp_width(state.destination_time_human, time_opts)
 			if overlaps_tag(x - width, x) then
-				draw_lifted(x, 6, state.destination_time_human)
-				self.wsq_lifted[#self.wsq_lifted + 1] = {ax = x - width, bx = x}
+				draw_lifted(x - width, x, state.destination_time_human)
 			else
 				draw_timeline_timestamp(x, fcy, 6, state.destination_time_human, time_opts)
 			end
@@ -522,8 +530,8 @@ function Timeline:render()
 			local pbx = pax + half * 2
 			for _, lifted in ipairs(self.wsq_lifted) do
 				if lifted.bx >= pax and lifted.ax <= pbx then
-					opts.offset = opts.offset + round(self.font_size * 1.3) + tooltip_gap
-					break
+					-- order from the bottom: bar > lifted time > hovered time > tag name
+					opts.offset = math.max(opts.offset, tooltip_anchor.ay - lifted.ay + tooltip_gap)
 				end
 			end
 		end
