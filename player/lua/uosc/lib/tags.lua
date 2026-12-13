@@ -16,7 +16,7 @@ wsq_tags = {
 	icon_cache = {}, -- code -> expanded path|false
 	overlay_spec = '',
 	-- Sizes from options.tags_style (default ~~/wsq-tags-style.conf), 1 = default
-	style = {icon_scale = 1, time_scale = 1, hover_time_scale = 1, name_scale = 1},
+	style = nil,
 }
 
 local T = wsq_tags
@@ -73,16 +73,28 @@ local function serialize_tags()
 	return table.concat(lines, '\n') .. '\n'
 end
 
+-- key = {default, min, max}
+local STYLE_KEYS = {
+	icon_scale = {1, 0.2, 5}, time_scale = {1, 0.2, 5}, hover_time_scale = {1, 0.2, 5}, name_scale = {1, 0.2, 5},
+	-- expanded timeline height as % of the window height (0 = fixed size from uosc.conf), clamped to px
+	timeline_auto_pct = {5, 0, 30}, timeline_auto_min = {24, 8, 400}, timeline_auto_max = {96, 8, 400},
+}
+
 function T.load_style()
-	local style = {icon_scale = 1, time_scale = 1, hover_time_scale = 1, name_scale = 1}
+	local style = {}
+	for key, spec in pairs(STYLE_KEYS) do style[key] = spec[1] end
 	local text = read_all(expand(options.tags_style))
 	if text then
 		for line in (text .. '\n'):gmatch('([^\r\n]*)\r?\n') do
 			local key, value = line:match('^%s*([%w_]+)%s*=%s*([%d%.]+)')
-			if key and style[key] and tonumber(value) then style[key] = clamp(0.2, tonumber(value), 5) end
+			local spec = key and STYLE_KEYS[key]
+			if spec and tonumber(value) then style[key] = clamp(spec[2], tonumber(value), spec[3]) end
 		end
 	end
+	local changed = not T.style or T.style.timeline_auto_pct ~= style.timeline_auto_pct
+		or T.style.timeline_auto_min ~= style.timeline_auto_min or T.style.timeline_auto_max ~= style.timeline_auto_max
 	T.style = style
+	if changed and Elements then Elements:maybe('timeline', 'update_dimensions') end
 	request_render()
 end
 

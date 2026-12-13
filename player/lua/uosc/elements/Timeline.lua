@@ -48,6 +48,13 @@ function Timeline:get_is_hovered() return self.enabled and self.is_hovered end
 
 function Timeline:update_dimensions()
 	self.size = round(options.timeline_size * state.scale)
+	-- WsQ: expanded timeline grows with the window (wsq-tags-style.conf)
+	local style = wsq_tags and wsq_tags.style
+	if style and style.timeline_auto_pct > 0 and display.height and display.height > 0 then
+		local auto = round(display.height * style.timeline_auto_pct / 100)
+		local min = math.max(self.size, style.timeline_auto_min)
+		self.size = clamp(min, auto, math.max(min, style.timeline_auto_max))
+	end
 	self.top_border = round(options.timeline_border * state.scale)
 	self.line_width = round(options.timeline_line_width * state.scale)
 	self.progress_line_width = round(options.progress_line_width * state.scale)
