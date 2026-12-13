@@ -39,6 +39,7 @@ uosc_lua_files = [
     'lib/tags.lua',
     'lib/text.lua',
     'lib/utils.lua',
+    'lib/vha.lua',
     'main.lua',
 ]
 foreach file: uosc_lua_files

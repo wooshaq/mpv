@@ -293,12 +293,25 @@ function T.open_menu()
 	open_command_menu({type = 'wsq_tags', title = 'Dodaj tag @ ' .. format_tag_time(state.time or 0), items = items})
 end
 
+-- One composed image overlay per id (wsq-icons command); only sent when it changes.
+local overlay_specs = {}
+---@param id number
 ---@param spec string
-function T.set_overlay(spec)
-	if spec == T.overlay_spec then return end
-	T.overlay_spec = spec
-	mp.commandv('wsq-icons', tostring(options.tags_overlay_id), spec)
+function wsq_overlay(id, spec)
+	if (overlay_specs[id] or '') == spec then return end
+	overlay_specs[id] = spec
+	mp.commandv('wsq-icons', tostring(id), spec)
 end
+
+-- During render() the elements stage their specs; render() sends them once per frame,
+-- so an element that is not rendered (hidden) clears its overlay automatically.
+wsq_frame = nil
+function wsq_overlay_stage(id, spec)
+	if wsq_frame then wsq_frame[id] = spec else wsq_overlay(id, spec) end
+end
+
+---@param spec string
+function T.set_overlay(spec) wsq_overlay_stage(options.tags_overlay_id, spec) end
 
 function T.clear_overlay() T.set_overlay('') end
 

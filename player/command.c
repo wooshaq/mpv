@@ -75,6 +75,7 @@
 #include "options/path.h"
 #include "screenshot.h"
 #include "video/image_loader.h"
+#include <libavcodec/avcodec.h>
 #include <limits.h>
 #include "misc/dispatch.h"
 #include "misc/language.h"
@@ -5675,6 +5676,75 @@ static struct mp_image *wsq_scale_bgra(struct mp_image *src, int dw, int dh)
     return dst;
 }
 
+// Decode PNG, JPEG or WebP (by content) into BGRA.
+static struct mp_image *wsq_decode_image(void *data, size_t len)
+{
+    const uint8_t *b = data;
+    enum AVCodecID id = AV_CODEC_ID_PNG;
+    if (len > 3 && b[0] == 0xFF && b[1] == 0xD8)
+        id = AV_CODEC_ID_MJPEG;
+    else if (len > 12 && memcmp(b, "RIFF", 4) == 0 && memcmp(b + 8, "WEBP", 4) == 0)
+        id = AV_CODEC_ID_WEBP;
+    if (id == AV_CODEC_ID_PNG)
+        return load_image_png_buf(data, len, IMGFMT_BGRA);
+    const AVCodec *codec = avcodec_find_decoder(id);
+    if (!codec)
+        return NULL;
+    AVCodecContext *avctx = avcodec_alloc_context3(codec);
+    if (!avctx || avcodec_open2(avctx, codec, NULL) < 0) {
+        avcodec_free_context(&avctx);
+        return NULL;
+    }
+    AVPacket *pkt = av_packet_alloc();
+    if (pkt && av_new_packet(pkt, len) >= 0)
+        memcpy(pkt->data, data, len);
+    avcodec_send_packet(avctx, pkt);
+    avcodec_send_packet(avctx, NULL);
+    av_packet_free(&pkt);
+    struct mp_image *res = NULL;
+    AVFrame *frame = av_frame_alloc();
+    if (frame && avcodec_receive_frame(avctx, frame) >= 0) {
+        struct mp_image *r = mp_image_from_av_frame(frame);
+        if (r)
+            res = convert_image(r, IMGFMT_BGRA, NULL, mp_null_log);
+        talloc_free(r);
+    }
+    av_frame_free(&frame);
+    avcodec_free_context(&avctx);
+    return res;
+}
+
+// Crop the centre (upper part for portraits) to a square and round it:
+// radius < 0 = circle, otherwise rounded corners of that many pixels.
+static struct mp_image *wsq_circle_cover(struct mp_image *src, int size, double radius)
+{
+    int side = MPMIN(src->w, src->h);
+    int cx = (src->w - side) / 2;
+    int cy = (int)((src->h - side) * 0.2);
+    struct mp_image sq = *src;
+    sq.w = side; sq.h = side;
+    sq.planes[0] = src->planes[0] + cy * src->stride[0] + cx * 4;
+    struct mp_image *dst = wsq_scale_bgra(&sq, size, size);
+    if (!dst)
+        return NULL;
+    double r = radius < 0 ? size / 2.0 : MPMIN(radius, size / 2.0);
+    for (int y = 0; y < size; y++) {
+        uint8_t *row = dst->planes[0] + y * dst->stride[0];
+        for (int x = 0; x < size; x++) {
+            // distance outside the rounded square of corner radius r
+            double qx = fabs(x + 0.5 - size / 2.0) - (size / 2.0 - r);
+            double qy = fabs(y + 0.5 - size / 2.0) - (size / 2.0 - r);
+            double d = sqrt(MPMAX(qx, 0) * MPMAX(qx, 0) + MPMAX(qy, 0) * MPMAX(qy, 0));
+            double cov = MPCLAMP(r - d + 0.5, 0.0, 1.0);
+            if (cov < 1.0) {
+                for (int c = 0; c < 4; c++)
+                    row[x * 4 + c] = (uint8_t)lrint(row[x * 4 + c] * cov);
+            }
+        }
+    }
+    return dst;
+}
+
 static struct mp_image *wsq_get_icon(struct MPContext *mpctx, const char *path,
                                      int w, int h)
 {
@@ -5691,10 +5761,26 @@ static struct mp_image *wsq_get_icon(struct MPContext *mpctx, const char *path,
     }
     struct mp_image *res = NULL;
     void *tmp = talloc_new(NULL);
-    char *fpath = mp_get_user_path(tmp, mpctx->global, path);
+    // "circle:<path>" = round photo, "r<px>:<path>" = square photo with rounded corners
+    bool circle = false;
+    double radius = -1;
+    const char *file = path;
+    if (strncmp(path, "circle:", 7) == 0) {
+        circle = true;
+        file = path + 7;
+    } else if (path[0] == 'r' && path[1] >= '0' && path[1] <= '9') {
+        char *end;
+        double v = strtod(path + 1, &end);
+        if (end[0] == ':') {
+            circle = true;
+            radius = v;
+            file = end + 1;
+        }
+    }
+    char *fpath = mp_get_user_path(tmp, mpctx->global, file);
     struct bstr data = stream_read_file(fpath, tmp, mpctx->global, 16 << 20);
     if (data.len) {
-        struct mp_image *img = load_image_png_buf(data.start, data.len, IMGFMT_BGRA);
+        struct mp_image *img = wsq_decode_image(data.start, data.len);
         if (img && img->w > 0 && img->h > 0) {
             // straight -> premultiplied alpha
             for (int y = 0; y < img->h; y++) {
@@ -5705,7 +5791,7 @@ static struct mp_image *wsq_get_icon(struct MPContext *mpctx, const char *path,
                         px[c] = (px[c] * px[3] + 127) / 255;
                 }
             }
-            res = wsq_scale_bgra(img, w, h);
+            res = circle ? wsq_circle_cover(img, MPMIN(w, h), radius) : wsq_scale_bgra(img, w, h);
         } else {
             MP_WARN(mpctx, "wsq-icons: cannot load PNG '%s'\n", fpath);
         }
@@ -5771,11 +5857,12 @@ static void cmd_wsq_icons(void *pcmd)
                 if (!icon)
                     continue;
                 int a = (int)lrint(it->alpha * 256);
-                for (int y = 0; y < it->h; y++) {
+                int iw = MPMIN(icon->w, it->w), ih = MPMIN(icon->h, it->h);
+                for (int y = 0; y < ih; y++) {
                     uint8_t *s = icon->planes[0] + y * icon->stride[0];
                     uint8_t *d = canvas->planes[0] + (it->y - by0 + y) * canvas->stride[0]
                                  + (it->x - bx0) * 4;
-                    for (int x = 0; x < it->w; x++) {
+                    for (int x = 0; x < iw; x++) {
                         int sa = (s[x * 4 + 3] * a) >> 8;
                         for (int c = 0; c < 4; c++) {
                             int sc = (s[x * 4 + c] * a) >> 8;

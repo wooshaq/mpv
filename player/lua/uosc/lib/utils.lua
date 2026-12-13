@@ -951,6 +951,7 @@ function render()
 	end
 
 	-- Elements
+	wsq_frame = {}
 	for _, element in Elements:ipairs() do
 		if element.enabled then
 			local result = element:maybe('render')
@@ -959,6 +960,15 @@ function render()
 				ass:merge(result)
 			end
 		end
+	end
+	-- WsQ: send image overlays staged during this frame
+	do
+		local staged = wsq_frame or {}
+		wsq_frame = nil
+		-- images are drawn above the OSD, so hide them while a menu is open
+		if Elements.menu then staged = {} end
+		wsq_overlay(options.tags_overlay_id, staged[options.tags_overlay_id] or '')
+		wsq_overlay(options.cast_overlay_id, staged[options.cast_overlay_id] or '')
 	end
 
 	cursor:decide_keybinds()

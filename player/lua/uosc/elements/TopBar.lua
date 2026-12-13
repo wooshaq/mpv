@@ -323,6 +323,70 @@ function TopBar:render()
 				title_ay = by + spacing
 			end
 
+			-- WsQ: cast (photo, name, age on release) under the title, styled like the alt title line
+			local cast = wsq_vha and wsq_vha.cast or {}
+			if #cast > 0 then
+				local font_size = self.font_size * 0.9
+				local height = round(font_size * 1.3)
+				local opts = {
+					size = font_size, wrap = 2, color = bgt,
+					border = options.text_border * state.scale, border_color = bg, opacity = visibility,
+				}
+				local gap = spacing + round(2 * state.scale)
+				local photo_radius = state.radius
+				local chips, total = {}, 0
+				local available = title_bx - title_ax
+				for i, person in ipairs(cast) do
+					local label = person.name
+						.. (person.age and ('  ' .. (person.approx and '~' or '') .. person.age .. ' l.') or '')
+					local w = round(height + text_width(label, opts) + padding * 1.5)
+					local rest = #cast - i
+					local more_w = rest > 0 and round(text_width('+' .. rest, opts) + padding * 2) + gap or 0
+					if #chips > 0 and total + w + more_w > available then
+						chips.more = #cast - #chips
+						break
+					end
+					chips[#chips + 1] = {person = person, label = label, w = w}
+					total = total + w + gap
+				end
+				local more_label = chips.more and ('+' .. chips.more) or nil
+				local more_w = more_label and round(text_width(more_label, opts) + padding * 2) or 0
+				local row_w = total - gap + (more_label and (gap + more_w) or 0)
+				local x = left_aligned and (title_bx - row_w) or title_ax
+				local ay, by = title_ay, title_ay + height
+				local cy = ay + height / 2
+				local spec = {}
+				for _, chip in ipairs(chips) do
+					local cax, cbx = x, x + chip.w
+					ass:rect(cax, ay, cbx, by, {
+						color = bg, opacity = visibility * config.opacity.title, radius = state.radius,
+					})
+					if chip.person.photo then
+						spec[#spec + 1] = string.format('%d,%d,%d,%d,%.3f,r%d:%s',
+							round(cax), round(ay), height, height, visibility, photo_radius, chip.person.photo)
+					else
+						ass:rect(cax, ay, cax + height, by, {color = fg, opacity = visibility * 0.25, radius = state.radius})
+						ass:txt(cax + height / 2, cy, 5, chip.person.name:sub(1, 1):upper(), opts)
+					end
+					ass:txt(cax + height + padding * 0.75, cy, 4, chip.label, opts)
+					cursor:zone('primary_down', {ax = cax, ay = ay, bx = cbx, by = by}, function()
+						mp.command('script-binding uosc/wsq-cast')
+					end)
+					x = cbx + gap
+				end
+				if more_label then
+					ass:rect(x, ay, x + more_w, by, {
+						color = bg, opacity = visibility * config.opacity.title, radius = state.radius,
+					})
+					ass:txt(x + more_w / 2, cy, 5, more_label, opts)
+					cursor:zone('primary_down', {ax = x, ay = ay, bx = x + more_w, by = by}, function()
+						mp.command('script-binding uosc/wsq-cast')
+					end)
+				end
+				wsq_overlay_stage(options.cast_overlay_id, table.concat(spec, '|'))
+				title_ay = by + spacing
+			end
+
 			-- Current chapter
 			if state.current_chapter then
 				local padding_half = round(padding / 2)

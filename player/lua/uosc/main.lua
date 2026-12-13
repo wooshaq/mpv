@@ -107,6 +107,13 @@ defaults = {
 	tags_icons = '~~/wsq-tags',
 	tags_mkvtoolnix = '',
 	tags_overlay_id = 61,
+	-- WsQ cast from Video Hub App
+	vha_cast = true,
+	vha_settings = '',
+	vha_hub = '',
+	cast_overlay_id = 62,
+	cast_online = true,
+	cast_cache = '~~/cache/wsq-cast',
 }
 options = table_copy(defaults)
 function handle_options(changed_options)
@@ -445,6 +452,7 @@ require('lib/text')
 require('lib/ass')
 require('lib/menus')
 require('lib/tags')
+require('lib/vha')
 
 -- Determine path to ziggy
 do

@@ -78,6 +78,9 @@
     {"lib/utils",
 #   include "player/lua/uosc_lib_utils_lua.inc"
     },
+    {"lib/vha",
+#   include "player/lua/uosc_lib_vha_lua.inc"
+    },
     {"@uosc.lua",
 #   include "player/lua/uosc_main_lua.inc"
     },
