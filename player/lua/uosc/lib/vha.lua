@@ -153,6 +153,12 @@ local function age_at(birth, release)
 	return age, not exact
 end
 
+-- Age today (nil when unknown)
+function V.age_now(birth)
+	local age = age_at(birth, os.date('%Y-%m-%d'))
+	return age
+end
+
 -- Returns list of {name, photo, age, approx}
 function V.lookup(path)
 	local dir = settings_dir()

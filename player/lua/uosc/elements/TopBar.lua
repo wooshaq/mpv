@@ -323,70 +323,6 @@ function TopBar:render()
 				title_ay = by + spacing
 			end
 
-			-- WsQ: cast (photo, name, age on release) under the title, styled like the alt title line
-			local cast = wsq_vha and wsq_vha.cast or {}
-			if #cast > 0 then
-				local font_size = self.font_size * 0.9
-				local height = round(font_size * 1.3)
-				local opts = {
-					size = font_size, wrap = 2, color = bgt,
-					border = options.text_border * state.scale, border_color = bg, opacity = visibility,
-				}
-				local gap = spacing + round(2 * state.scale)
-				local photo_radius = state.radius
-				local chips, total = {}, 0
-				local available = title_bx - title_ax
-				for i, person in ipairs(cast) do
-					local label = person.name
-						.. (person.age and ('  ' .. (person.approx and '~' or '') .. person.age .. ' l.') or '')
-					local w = round(height + text_width(label, opts) + padding * 1.5)
-					local rest = #cast - i
-					local more_w = rest > 0 and round(text_width('+' .. rest, opts) + padding * 2) + gap or 0
-					if #chips > 0 and total + w + more_w > available then
-						chips.more = #cast - #chips
-						break
-					end
-					chips[#chips + 1] = {person = person, label = label, w = w}
-					total = total + w + gap
-				end
-				local more_label = chips.more and ('+' .. chips.more) or nil
-				local more_w = more_label and round(text_width(more_label, opts) + padding * 2) or 0
-				local row_w = total - gap + (more_label and (gap + more_w) or 0)
-				local x = left_aligned and (title_bx - row_w) or title_ax
-				local ay, by = title_ay, title_ay + height
-				local cy = ay + height / 2
-				local spec = {}
-				for _, chip in ipairs(chips) do
-					local cax, cbx = x, x + chip.w
-					ass:rect(cax, ay, cbx, by, {
-						color = bg, opacity = visibility * config.opacity.title, radius = state.radius,
-					})
-					if chip.person.photo then
-						spec[#spec + 1] = string.format('%d,%d,%d,%d,%.3f,r%d:%s',
-							round(cax), round(ay), height, height, visibility, photo_radius, chip.person.photo)
-					else
-						ass:rect(cax, ay, cax + height, by, {color = fg, opacity = visibility * 0.25, radius = state.radius})
-						ass:txt(cax + height / 2, cy, 5, chip.person.name:sub(1, 1):upper(), opts)
-					end
-					ass:txt(cax + height + padding * 0.75, cy, 4, chip.label, opts)
-					cursor:zone('primary_down', {ax = cax, ay = ay, bx = cbx, by = by}, function()
-						mp.command('script-binding uosc/wsq-cast')
-					end)
-					x = cbx + gap
-				end
-				if more_label then
-					ass:rect(x, ay, x + more_w, by, {
-						color = bg, opacity = visibility * config.opacity.title, radius = state.radius,
-					})
-					ass:txt(x + more_w / 2, cy, 5, more_label, opts)
-					cursor:zone('primary_down', {ax = x, ay = ay, bx = x + more_w, by = by}, function()
-						mp.command('script-binding uosc/wsq-cast')
-					end)
-				end
-				wsq_overlay_stage(options.cast_overlay_id, table.concat(spec, '|'))
-				title_ay = by + spacing
-			end
-
 			-- Current chapter
 			if state.current_chapter then
 				local padding_half = round(padding / 2)
@@ -444,6 +380,86 @@ function TopBar:render()
 				cursor:zone('primary_down', rect, function() mp.command('script-binding uosc/chapters') end)
 
 				title_ay = rect.by + spacing
+			end
+
+			-- WsQ: cast as a column of round portraits on the left side, under the title and chapter.
+			-- Age on the release day in a badge on the portrait's corner; name and today's age on hover.
+			local cast = wsq_vha and wsq_vha.cast or {}
+			if #cast > 0 then
+				local size = round(self.font_size * 3.2)
+				local r = size / 2
+				local ring = math.max(1, round(2 * state.scale))
+				local gap = round(size * 0.2)
+				local badge_size = round(self.font_size * 0.75)
+				local cx = round(title_ax + r + ring + 2 * state.scale)
+				local y = title_ay + spacing * 2
+				local max_by = display.height - round(display.height * 0.18)
+				local count = 0
+				for i = 1, #cast do
+					local need = y + (i - 1) * (size + gap) + size
+					local more_needed = i < #cast and (size + gap) or 0
+					if need + more_needed > max_by and i > 1 then break end
+					count = i
+				end
+				local spec = {}
+				local hovered, hovered_cy
+				local function open_menu() mp.command('script-binding uosc/wsq-cast') end
+				for i = 1, count do
+					local person = cast[i]
+					local cy = round(y + (i - 1) * (size + gap) + r)
+					local box = {ax = cx - r, ay = cy - r, bx = cx + r, by = cy + r}
+					local is_hovered = get_point_to_rectangle_proximity(cursor, box) == 0
+					ass:circle(cx, cy, r + ring, {color = 'ffffff', opacity = visibility * (is_hovered and 1 or 0.9)})
+					if person.photo then
+						spec[#spec + 1] = string.format('%d,%d,%d,%d,%.3f,circle:%s',
+							round(cx - r), round(cy - r), size, size, visibility, person.photo)
+					else
+						ass:circle(cx, cy, r, {color = bg, opacity = visibility})
+						ass:txt(cx, cy, 5, person.name:sub(1, 1):upper(), {
+							size = round(size * 0.45), color = fg, opacity = visibility,
+						})
+					end
+					if person.age then
+						local text = (person.approx and '~' or '') .. person.age
+						local bw = math.max(badge_size, round(text_width(text, {size = badge_size, bold = true}) + badge_size * 0.5))
+						local bx = round(cx + r * 1.02)
+						local by = round(cy + r * 0.95)
+						ass:rect(bx - bw / 2, by - badge_size * 1.1, bx + bw / 2, by, {
+							color = 'ffffff', opacity = visibility, radius = round(badge_size * 0.55),
+						})
+						ass:txt(bx, by - badge_size * 0.55, 5, text, {
+							size = badge_size, color = '111111', bold = true, opacity = visibility,
+						})
+					end
+					cursor:zone('primary_down', box, open_menu)
+					if is_hovered then hovered, hovered_cy = person, cy end
+				end
+				local rest = #cast - count
+				if rest > 0 then
+					local cy = round(y + count * (size + gap) + r * 0.7)
+					local mr = round(r * 0.7)
+					ass:circle(cx, cy, mr + ring, {color = 'ffffff', opacity = visibility * 0.9})
+					ass:circle(cx, cy, mr, {color = bg, opacity = visibility})
+					ass:txt(cx, cy, 5, '+' .. rest, {size = round(mr * 0.8), color = fg, opacity = visibility})
+					cursor:zone('primary_down', {ax = cx - mr, ay = cy - mr, bx = cx + mr, by = cy + mr}, open_menu)
+				end
+				if hovered then
+					local label = hovered.name
+					local today = hovered.birth and wsq_vha.age_now and wsq_vha.age_now(hovered.birth)
+					local info = {}
+					if hovered.age then info[#info + 1] = (hovered.approx and '~' or '') .. hovered.age .. ' l.' end
+					if today then info[#info + 1] = 'dziś ' .. today end
+					local opts = {size = self.font_size, color = bgt, opacity = visibility}
+					local text = label .. (#info > 0 and ('  ' .. table.concat(info, ' · ')) or '')
+					local tw = round(text_width(text, opts) + padding * 2)
+					local th = round(self.font_size * 1.5)
+					local tax = round(cx + r + ring + badge_size * 0.8)
+					ass:rect(tax, hovered_cy - th / 2, tax + tw, hovered_cy + th / 2, {
+						color = bg, opacity = visibility * config.opacity.title, radius = state.radius,
+					})
+					ass:txt(tax + padding, hovered_cy, 4, text, opts)
+				end
+				wsq_overlay_stage(options.cast_overlay_id, table.concat(spec, '|'))
 			end
 		end
 		self.title_by = title_ay - 1
