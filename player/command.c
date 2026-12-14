@@ -5745,6 +5745,50 @@ static struct mp_image *wsq_circle_cover(struct mp_image *src, int size, double 
     return dst;
 }
 
+// "track:<id>[:anything]" = attached picture (e.g. MKV cover attachment) of video track <id>
+// of the current file; anything else = file path.
+static struct bstr wsq_read_source(struct MPContext *mpctx, const char *file, void *ta)
+{
+    if (strncmp(file, "track:", 6) == 0) {
+        int id = atoi(file + 6);
+        for (int n = 0; n < mpctx->num_tracks; n++) {
+            struct track *t = mpctx->tracks[n];
+            if (t->type == STREAM_VIDEO && t->user_tid == id && t->stream &&
+                t->stream->attached_picture)
+            {
+                struct demux_packet *pkt = t->stream->attached_picture;
+                return bstrdup(ta, (struct bstr){pkt->buffer, pkt->len});
+            }
+        }
+        return (struct bstr){0};
+    }
+    char *fpath = mp_get_user_path(ta, mpctx->global, file);
+    return stream_read_file(fpath, ta, mpctx->global, 16 << 20);
+}
+
+// Rounded corners of radius r on an image scaled to w x h (keeps the given size).
+static struct mp_image *wsq_round_rect(struct mp_image *src, int w, int h, double radius)
+{
+    struct mp_image *dst = wsq_scale_bgra(src, w, h);
+    if (!dst)
+        return NULL;
+    double r = MPMIN(radius, MPMIN(w, h) / 2.0);
+    for (int y = 0; y < h; y++) {
+        uint8_t *row = dst->planes[0] + y * dst->stride[0];
+        for (int x = 0; x < w; x++) {
+            double qx = fabs(x + 0.5 - w / 2.0) - (w / 2.0 - r);
+            double qy = fabs(y + 0.5 - h / 2.0) - (h / 2.0 - r);
+            double d = sqrt(MPMAX(qx, 0) * MPMAX(qx, 0) + MPMAX(qy, 0) * MPMAX(qy, 0));
+            double cov = MPCLAMP(r - d + 0.5, 0.0, 1.0);
+            if (cov < 1.0) {
+                for (int c = 0; c < 4; c++)
+                    row[x * 4 + c] = (uint8_t)lrint(row[x * 4 + c] * cov);
+            }
+        }
+    }
+    return dst;
+}
+
 static struct mp_image *wsq_get_icon(struct MPContext *mpctx, const char *path,
                                      int w, int h)
 {
@@ -5762,10 +5806,19 @@ static struct mp_image *wsq_get_icon(struct MPContext *mpctx, const char *path,
     struct mp_image *res = NULL;
     void *tmp = talloc_new(NULL);
     // "circle:<path>" = round photo, "r<px>:<path>" = square photo with rounded corners
-    bool circle = false;
+    bool circle = false, rounded = false;
     double radius = -1;
     const char *file = path;
-    if (strncmp(path, "circle:", 7) == 0) {
+    if (path[0] == 'q' && path[1] >= '0' && path[1] <= '9') {
+        // "q<px>:<path>" = scaled to the given size with rounded corners
+        char *end;
+        double v = strtod(path + 1, &end);
+        if (end[0] == ':') {
+            rounded = true;
+            radius = v;
+            file = end + 1;
+        }
+    } else if (strncmp(path, "circle:", 7) == 0) {
         circle = true;
         file = path + 7;
     } else if (path[0] == 'r' && path[1] >= '0' && path[1] <= '9') {
@@ -5777,8 +5830,8 @@ static struct mp_image *wsq_get_icon(struct MPContext *mpctx, const char *path,
             file = end + 1;
         }
     }
-    char *fpath = mp_get_user_path(tmp, mpctx->global, file);
-    struct bstr data = stream_read_file(fpath, tmp, mpctx->global, 16 << 20);
+    const char *fpath = file;
+    struct bstr data = wsq_read_source(mpctx, file, tmp);
     if (data.len) {
         struct mp_image *img = wsq_decode_image(data.start, data.len);
         if (img && img->w > 0 && img->h > 0) {
@@ -5791,7 +5844,8 @@ static struct mp_image *wsq_get_icon(struct MPContext *mpctx, const char *path,
                         px[c] = (px[c] * px[3] + 127) / 255;
                 }
             }
-            res = circle ? wsq_circle_cover(img, MPMIN(w, h), radius) : wsq_scale_bgra(img, w, h);
+            res = rounded ? wsq_round_rect(img, w, h, radius)
+                : circle ? wsq_circle_cover(img, MPMIN(w, h), radius) : wsq_scale_bgra(img, w, h);
         } else {
             MP_WARN(mpctx, "wsq-icons: cannot load PNG '%s'\n", fpath);
         }
@@ -5808,6 +5862,26 @@ static struct mp_image *wsq_get_icon(struct MPContext *mpctx, const char *path,
     if (res)
         talloc_steal(wsq_icon_cache, res);
     return res;
+}
+
+// "wsq-image-size <path>" -> {w, h} of an image (same paths as wsq-icons, incl. track:<id>)
+static void cmd_wsq_image_size(void *pcmd)
+{
+    struct mp_cmd_ctx *cmd = pcmd;
+    struct MPContext *mpctx = cmd->mpctx;
+    void *tmp = talloc_new(NULL);
+    struct bstr data = wsq_read_source(mpctx, cmd->args[0].v.s, tmp);
+    struct mp_image *img = data.len ? wsq_decode_image(data.start, data.len) : NULL;
+    if (img && img->w > 0 && img->h > 0) {
+        struct mpv_node *res = &cmd->result;
+        node_init(res, MPV_FORMAT_NODE_MAP, NULL);
+        node_map_add_int64(res, "w", img->w);
+        node_map_add_int64(res, "h", img->h);
+    } else {
+        cmd->success = false;
+    }
+    talloc_free(img);
+    talloc_free(tmp);
 }
 
 struct wsq_icon_item { int x, y, w, h; double alpha; char *path; };
@@ -8346,6 +8420,7 @@ const struct mp_cmd_def mp_cmds[] = {
     { "overlay-remove", cmd_overlay_remove, { {"id", OPT_INT(v.i)} } },
     { "wsq-icons", cmd_wsq_icons, { {"id", OPT_INT(v.i)},
                                     {"spec", OPT_STRING(v.s), OPTDEF_STR("")} }},
+    { "wsq-image-size", cmd_wsq_image_size, { {"path", OPT_STRING(v.s)} }},
 
     { "osd-overlay", cmd_osd_overlay,
         {

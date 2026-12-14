@@ -116,6 +116,10 @@ defaults = {
 	menu_overlay_id = 63,
 	cast_online = true,
 	cast_cache = '~~/cache/wsq-cast',
+	-- WsQ: cover picture attached to the file (MKV cover.jpg etc.) left of the title
+	cover_mkv = true,
+	-- cover height: 1 = as tall as the title and chapter lines together
+	cover_scale = 1,
 }
 options = table_copy(defaults)
 function handle_options(changed_options)

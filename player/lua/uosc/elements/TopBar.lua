@@ -7,6 +7,8 @@ local TopBar = class(Element)
 
 function TopBar:new() return Class.new(self) --[[@as TopBar]] end
 function TopBar:init()
+	self.wsq_cover_n = 0
+	mp.observe_property('track-list', 'native', function(_, tracks) self:wsq_update_cover(tracks) end)
 	Element.init(self, 'top_bar', {render_order = 4})
 	self.size = 0
 	self.icon_size, self.font_size, self.title_by = 1, 1, 1
@@ -31,6 +33,36 @@ function TopBar:init()
 	self:decide_titles()
 	self:decide_enabled()
 	self:update_dimensions()
+end
+
+-- WsQ: cover attached to the file (MKV attachment cover.jpg / cover_land.jpg / small_cover.jpg...)
+function TopBar:wsq_update_cover(tracks)
+	self.wsq_cover = nil
+	if options.cover_mkv then
+		local best, best_score, has_video
+		for _, t in ipairs(tracks or {}) do
+			if t.type == 'video' then
+				if t.image or t.albumart then
+					local title = (t.title or ''):lower()
+					local score = title:match('^cover[%._]') and not title:match('^cover_land') and 4
+						or title:match('^cover') and 3
+						or title:find('small') and 1 or 2
+					if not best or score > best_score then best, best_score = t, score end
+				else
+					has_video = true
+				end
+			end
+		end
+		if best and has_video then
+			self.wsq_cover_n = self.wsq_cover_n + 1
+			local path = 'track:' .. best.id .. ':' .. self.wsq_cover_n
+			local size = mp.command_native({'wsq-image-size', path})
+			if type(size) == 'table' and (size.w or 0) > 0 and (size.h or 0) > 0 then
+				self.wsq_cover = {path = path, w = size.w, h = size.h}
+			end
+		end
+	end
+	request_render()
 end
 
 function TopBar:decide_enabled()
@@ -176,6 +208,18 @@ function TopBar:render()
 		local spacing = 1
 		local left_aligned = options.top_bar_controls == 'left'
 		local title_ax, title_bx, title_ay = ax + margin, bx - margin, self.ay + margin
+		local wsq_left, wsq_spec, wsq_cover_by = title_ax, {}, nil
+
+		-- WsQ: cover picture in the top left corner, before the title (as tall as title + chapter)
+		local cover = self.wsq_cover
+		if cover and not left_aligned then
+			local ch = round((self.font_size * 1.3 + spacing + self.font_size * 0.8 * 1.3) * math.max(0.3, options.cover_scale or 1))
+			local cw = math.min(round(ch * cover.w / cover.h), round((title_bx - title_ax) * 0.35))
+			wsq_spec[#wsq_spec + 1] = string.format('%d,%d,%d,%d,%.3f,q%d:%s',
+				round(title_ax), round(title_ay), cw, ch, visibility, state.radius, cover.path)
+			title_ax = title_ax + cw + margin
+			wsq_cover_by = title_ay + ch
+		end
 
 		-- Playlist position
 		if state.has_playlist then
@@ -391,8 +435,8 @@ function TopBar:render()
 				local ring = math.max(1, round(2 * state.scale))
 				local gap = round(size * 0.2)
 				local badge_size = round(self.font_size * 0.75)
-				local cx = round(title_ax + r + ring + 2 * state.scale)
-				local y = title_ay + spacing * 2
+				local cx = round(wsq_left + r + ring + 2 * state.scale)
+				local y = math.max(title_ay, wsq_cover_by and (wsq_cover_by + spacing) or 0) + spacing * 2
 				local max_by = display.height - round(display.height * 0.18)
 				local count = 0
 				for i = 1, #cast do
@@ -401,7 +445,7 @@ function TopBar:render()
 					if need + more_needed > max_by and i > 1 then break end
 					count = i
 				end
-				local spec = {}
+				local spec = wsq_spec
 				local hovered, hovered_cy
 				local function open_menu() mp.command('script-binding uosc/wsq-cast') end
 				for i = 1, count do
@@ -459,10 +503,10 @@ function TopBar:render()
 					})
 					ass:txt(tax + padding, hovered_cy, 4, text, opts)
 				end
-				wsq_overlay_stage(options.cast_overlay_id, table.concat(spec, '|'))
 			end
 		end
-		self.title_by = title_ay - 1
+		if #wsq_spec > 0 then wsq_overlay_stage(options.cast_overlay_id, table.concat(wsq_spec, '|')) end
+		self.title_by = math.max(title_ay, wsq_cover_by or 0) - 1
 	else
 		self.title_by = self.ay
 	end
