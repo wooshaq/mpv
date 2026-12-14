@@ -411,7 +411,7 @@ function Timeline:render()
 			-- Runs: tags of one group chained while the gap to the previous one is below
 			-- group_distance; a run longer than 2.5 x that is split at its largest gap (so a tag goes
 			-- with the closer neighbours); runs whose marks would still cover each other are joined.
-			local has_priority = wsq_tags.priority_list and #wsq_tags.priority_list > 0
+			local has_priority = wsq_tags.has_priority()
 			local digit_d = 2 * math.max(round(7 * state.scale), round(layout_size * 0.26))
 			local mini_w = math.max(6, round(layout_size * mini_scale))
 			local by_group, group_order = {}, {}

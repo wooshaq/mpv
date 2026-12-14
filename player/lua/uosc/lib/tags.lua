@@ -4,6 +4,7 @@ Mini-events on the timeline, independent of real chapters.
 - Names:   options.tags_config (default ~~/wsq-tags.conf), one entry per line:
              display name = usable name = icon file [= group]   (e.g. "Pocałunek = pocalunek = [003b].png = A")
            Overlapping pictograms are grouped on the timeline only with ones of the same group.
+           A group that is a number is its importance level (1 = most important).
            "! priorytet = A, B" - group A is more important: where groups would cover each other,
            A keeps its pictogram and B shows only the number of its tags.
              display name = code                        (old form: usable name and icon are the code)
@@ -122,6 +123,7 @@ end
 
 function T.load_config()
 	T.names, T.icon_cache, T.priorities, T.priority_list = {}, {}, {}, {}
+	T.max_level = 0
 	local text = read_all(expand(options.tags_config))
 	if not text then return end
 	text = text:gsub('^\239\187\191', '') -- UTF-8 BOM
@@ -148,6 +150,8 @@ function T.load_config()
 				display, usable, icon = parts[1], parts[2], parts[2]
 			end
 			if display and display ~= '' and usable and usable ~= '' then
+				local level = tonumber(group or '')
+				if level then T.max_level = math.max(T.max_level or 0, level) end
 				T.names[#T.names + 1] = {
 					name = display, code = usable, icon = icon ~= '' and icon or usable, group = group or '',
 				}
@@ -176,10 +180,20 @@ end
 
 -- Rank of a group: 1 = most important ("! priorytet = ..." in wsq-tags.conf); groups not
 -- listed come after the listed ones, tags without a group last.
+-- A group named with a number is its importance level directly ("... = [005].png = 1": 1 = most
+-- important).
 function T.priority(group)
 	local list = T.priority_list or {}
 	if T.priorities and T.priorities[group] then return T.priorities[group] end
-	return group == '' and #list + 2 or #list + 1
+	local level = tonumber(group)
+	if level then return level end
+	local last = math.max(#list, T.max_level or 0)
+	return group == '' and last + 2 or last + 1
+end
+
+-- Whether importance is set at all ("! priorytet" line or numeric groups)
+function T.has_priority()
+	return (T.priority_list and #T.priority_list > 0) or (T.max_level or 0) > 0
 end
 
 ---@param tag {code: string, icon?: string}
