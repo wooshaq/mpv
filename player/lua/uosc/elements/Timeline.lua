@@ -423,33 +423,62 @@ function Timeline:render()
 				end
 			end
 
-			-- Nothing is moved aside: a single tag stands exactly at its time; a run shows one smaller
-			-- pictogram in the middle of its span, with ticks at the real places of its tags.
-			-- Where pictograms would cover each other, the more important group (! priorytet in
-			-- wsq-tags.conf) keeps its pictogram and the other shows only the number of its tags.
+			-- Nothing is moved aside. A single tag: full pictogram exactly at its time. A run of the
+			-- most important group (first in "! priorytet" in wsq-tags.conf; every group when there is
+			-- no such line): one smaller pictogram in the middle of its span. A run of any other group:
+			-- only the number of its tags in a white circle in the middle of the bar. Runs mark the
+			-- real places of their tags with ticks on the top and bottom edges of the bar.
+			local has_priority = wsq_tags.priority_list and #wsq_tags.priority_list > 0
 			for _, c in ipairs(clusters) do
 				c.x = (c[1].cx + c[#c].cx) / 2
-				c.w = #c == 1 and layout_size or math.max(6, round(layout_size * mini_scale))
+				if #c == 1 then
+					c.kind, c.w = 'icon', layout_size
+				elseif not has_priority or c.rank == 1 then
+					c.kind, c.w = 'mini', math.max(6, round(layout_size * mini_scale))
+				else
+					c.kind = 'digit'
+				end
 			end
 			local order = {}
 			for i, c in ipairs(clusters) do order[i] = c end
 			table.sort(order, function(p, q)
-				if p.rank ~= q.rank then return p.rank < q.rank end
 				if (#p == 1) ~= (#q == 1) then return #p == 1 end
+				if p.rank ~= q.rank then return p.rank < q.rank end
 				return p[1].cx < q[1].cx
 			end)
+			-- pictograms: singles first (they never move), then smaller ones; a pictogram that would
+			-- cover one already placed shows its number instead
 			local placed = {}
 			local same_factor = math.min(1, wsq_tags.style.group_distance or 1)
 			for _, c in ipairs(order) do
-				for _, p in ipairs(placed) do
-					local f = p.group == c.group and same_factor or 1
-					if f > 0 and math.abs(p.x - c.x) < (p.w + c.w) / 2 * f - 0.5 then
-						c.pill = true
-						c.blocker = p
-						break
+				if c.kind ~= 'digit' then
+					for _, p in ipairs(placed) do
+						local f = p.group == c.group and same_factor or 1
+						if f > 0 and math.abs(p.x - c.x) < (p.w + c.w) / 2 * f - 0.5 then
+							c.kind = 'digit'
+							break
+						end
 					end
+					if c.kind ~= 'digit' then placed[#placed + 1] = c end
 				end
-				if not c.pill then placed[#placed + 1] = c end
+			end
+			-- numbers: in the middle of their span, or right next to a pictogram they would cover
+			local digit_r = math.max(round(7 * state.scale), round(icon_size * 0.26))
+			local digit_y = round(fay + foreground_size / 2)
+			for _, c in ipairs(order) do
+				if c.kind == 'digit' then
+					local x = c.x
+					for _, p in ipairs(placed) do
+						local reach = p.w / 2 + digit_r + round(2 * state.scale)
+						if math.abs(p.x - x) < reach then
+							x = (x >= p.x and p.x + reach or p.x - reach)
+							if x + digit_r > bbx then x = p.x - reach end
+							if x - digit_r < bax then x = p.x + reach end
+						end
+					end
+					c.dx = x
+					placed[#placed + 1] = {x = x, w = digit_r * 2, group = c.group}
+				end
 			end
 
 			local tick_h = round(3 * state.scale)
@@ -459,67 +488,44 @@ function Timeline:render()
 				local first = cluster[1]
 				local cx, tag = round(cluster.x), first.tag
 				local box
-				if #cluster > 1 or cluster.pill then
-					-- ticks at the real places, joined by a thin line along the run's span
+				if #cluster > 1 or cluster.kind == 'digit' then
 					for i = 1, #cluster do
 						local mx = round(cluster[i].cx) - 0.5
+						ass:rect(mx, fay, mx + tick_w, fay + tick_h, {color = 'ffffff', opacity = text_opacity})
 						ass:rect(mx, fby - tick_h, mx + tick_w, fby, {color = 'ffffff', opacity = text_opacity})
 					end
-					if #cluster > 1 then
-						ass:rect(round(first.cx) - 0.5, fby - tick_h, round(cluster[#cluster].cx) - 0.5 + tick_w,
-							fby - tick_h + tick_w, {color = 'ffffff', opacity = text_opacity * 0.8})
-					end
 				end
-				if cluster.pill then
-					-- less important group: only the number of its tags
-					local ph = math.max(round(10 * state.scale), round(icon_size * 0.42))
-					local text = tostring(#cluster)
-					local pw = math.max(ph, round(#text * ph * 0.55 + ph * 0.5))
-					local pby = fby - tick_h - round(1 * state.scale)
-					local pax = round(cx - pw / 2)
-					local blk = cluster.blocker
-					if blk then
-						-- badge on the bottom right corner of the pictogram it would cover
-						-- (on the left one when its tags are before that pictogram)
-						local half = (#blk == 1 and icon_size or mini_size) / 2
-						if cluster.x >= blk.x then
-							pax = round(blk.x + half - pw * 0.35)
-						else
-							pax = round(blk.x - half - pw * 0.65)
-						end
-					end
-					box = {ax = pax, ay = pby - ph, bx = pax + pw, by = pby, tag = tag}
-					box.ax = clamp(bax, box.ax, bbx - pw)
-					box.bx = box.ax + pw
-					ass:rect(box.ax, box.ay, box.bx, box.by, {
-						color = fg, opacity = text_opacity, radius = math.floor(ph / 2), border = 1, border_color = bg,
-					})
-					ass:txt((box.ax + box.bx) / 2, (box.ay + box.by) / 2, 5, text, {
-						size = round(ph * 0.85), color = bg, bold = true, opacity = text_opacity,
+				if cluster.kind == 'digit' then
+					local dx = round(cluster.dx)
+					box = {ax = dx - digit_r, ay = digit_y - digit_r, bx = dx + digit_r, by = digit_y + digit_r, tag = tag}
+					ass:circle(dx, digit_y, digit_r, {color = 'ffffff', opacity = text_opacity})
+					ass:txt(dx, digit_y, 5, tostring(#cluster), {
+						size = round(digit_r * 1.35), color = '000000', bold = true, opacity = text_opacity,
 					})
 				else
-					local size = #cluster == 1 and icon_size or mini_size
-					local y = #cluster == 1 and icon_y or round(fay + (foreground_size - tick_h - size) / 2)
+					local size = cluster.kind == 'icon' and icon_size or mini_size
+					local y = round(fay + (foreground_size - size) / 2)
 					box = {ax = round(cx - size / 2), ay = y, bx = round(cx - size / 2) + size, by = y + size, tag = tag}
 					local icon = wsq_tags.icon(tag)
-					local bottom = #cluster == 1 and fby or fby - tick_h
 					if icon then
 						spec[#spec + 1] = string.format('%d,%d,%d,%d,%.3f,%s', box.ax, box.ay, size, size, text_opacity, icon)
-						local lx = cx - 0.5
-						if box.ay > fay then
-							ass:rect(lx, fay, lx + tick_w, box.ay, {color = 'ffffff', opacity = text_opacity})
-						end
-						if box.by < bottom then
-							ass:rect(lx, box.by, lx + tick_w, bottom, {color = 'ffffff', opacity = text_opacity})
+						if cluster.kind == 'icon' then
+							local lx = cx - 0.5
+							if box.ay > fay then
+								ass:rect(lx, fay, lx + tick_w, box.ay, {color = 'ffffff', opacity = text_opacity})
+							end
+							if box.by < fby then
+								ass:rect(lx, box.by, lx + tick_w, fby, {color = 'ffffff', opacity = text_opacity})
+							end
 						end
 					else
-						ass:rect(cx - 1, fay + 2, cx + 1, bottom - 2, {color = fg, opacity = text_opacity * 0.8})
+						ass:rect(cx - 1, fay + 2, cx + 1, fby - 2, {color = fg, opacity = text_opacity * 0.8})
 					end
 				end
 				tag_boxes[#tag_boxes + 1] = box
 				local hovered_box = cursor.x >= box.ax and cursor.x <= box.bx and cursor.y >= box.ay and cursor.y <= box.by
 
-				if #cluster == 1 and not cluster.pill then
+				if #cluster == 1 and cluster.kind == 'icon' then
 					if visibility > 0 then
 						cursor:zone('primary_down', box, function() mp.commandv('seek', tag.time, 'absolute+exact') end)
 					end
@@ -529,27 +535,44 @@ function Timeline:render()
 						self.is_hovered = true
 					end
 				else
-					-- fan above the bar, opened by hovering the run's pictogram or number
+					-- lens just above the bar, opened by hovering the run's pictogram or number:
+					-- a magnified slice of the timeline with the run's pictograms at their real places
 					local key = string.format('%.3f|%s', tag.time, cluster.group)
 					local fan_icon = math.max(icon_size, round(28 * state.scale))
 					local pad = round(4 * state.scale)
-					local fan_w = #cluster * fan_icon + (#cluster - 1) * pad + pad * 2
-					local fan_h = fan_icon + pad * 2
-					local fan_ax = clamp(bax, round(cx - fan_w / 2), bbx - fan_w)
-					local fan_by = fay - self.top_border - round(fan_icon * 0.6)
-					local fan_ay = fan_by - fan_h
-					-- The fan stays open while the cursor is on it or on the way up to it from the
-					-- run's pictogram. The fan may be moved up above lifted time values.
+					local n = #cluster
+					local span_px = cluster[n].cx - first.cx
+					local min_gap = math.huge
+					for i = 2, n do min_gap = math.min(min_gap, cluster[i].cx - cluster[i - 1].cx) end
+					local m = 1
+					if n > 1 then m = math.max(1, (fan_icon + pad) / math.max(min_gap, 0.5)) end
+					local label_size = math.max(8, round(self.font_size * 0.65))
+					local label_w = round(label_size * 0.55 * (state.duration >= 3600 and 7 or 5))
+					local margin = math.max(round(fan_icon / 2 + pad * 2), label_w + pad * 2)
+					local max_w = (bbx - bax) - pad * 2
+					if span_px * m + margin * 2 > max_w then m = math.max(0.1, (max_w - margin * 2) / math.max(span_px, 1)) end
+					local lens_w = round(span_px * m + margin * 2)
+					local lens_h = fan_icon + pad * 3 + label_size
+					local lens_ax = clamp(bax, round(cluster.x - lens_w / 2), bbx - lens_w)
+					local lens_by = fay - self.top_border - round(4 * state.scale)
+					local lens_ay = lens_by - lens_h
+					local px_per_sec = (time_width + line_width) / state.duration
+					local side = margin / m / px_per_sec
+					local items = {}
+					for i, item in ipairs(cluster) do
+						items[i] = {tag = item.tag, cx = item.cx, lx = margin + (item.cx - first.cx) * m}
+					end
 					local lift = round(self.font_size * 2.5)
-					local in_fan = cursor.x >= fan_ax - 4 and cursor.x <= fan_ax + fan_w + 4
-						and cursor.y >= fan_ay - lift and cursor.y <= fan_by + 4
-					local in_path = cursor.x >= box.ax and cursor.x <= box.bx and cursor.y >= fan_ay - lift and cursor.y <= box.by
+					local in_fan = cursor.x >= lens_ax - 4 and cursor.x <= lens_ax + lens_w + 4
+						and cursor.y >= lens_ay - lift and cursor.y <= lens_by + 4
+					local in_path = cursor.x >= box.ax and cursor.x <= box.bx and cursor.y >= lens_ay - lift and cursor.y <= box.by
 					if hovered_box or (fan_open_key == key and (in_fan or in_path)) then
 						self.wsq_fan_key = key
 						self.is_hovered = true
 						wsq_fan = {
-							cluster = cluster, icon = fan_icon, pad = pad,
-							ax = fan_ax, ay = fan_ay, bx = fan_ax + fan_w, by = fan_by,
+							cluster = items, icon = fan_icon, pad = pad, label_size = label_size,
+							ax = lens_ax, ay = lens_ay, bx = lens_ax + lens_w, by = lens_by,
+							t0 = math.max(0, first.tag.time - side), t1 = math.min(state.duration, cluster[n].tag.time + side),
 						}
 					end
 					if visibility > 0 then
@@ -746,10 +769,10 @@ function Timeline:render()
 	-- Clear thumbnail
 	if not rendered_thumbnail then self:clear_thumbnail() end
 
-	-- WsQ: fan of grouped tags: all pictograms of the group, each with a line to its place on the bar
+	-- WsQ: lens of a run of tags: magnified slice of the timeline, pictograms at their real places
 	if wsq_fan then
 		local f = wsq_fan
-		-- above any time value lifted over the bar under it (bar > time > fan)
+		-- above any time value lifted over the bar under it (bar > time > lens)
 		for _, lifted in ipairs(self.wsq_lifted or {}) do
 			if lifted.bx >= f.ax and lifted.ax <= f.bx and f.by > lifted.ay - tooltip_gap then
 				local dy = f.by - (lifted.ay - tooltip_gap)
@@ -758,23 +781,36 @@ function Timeline:render()
 		end
 		local spec = {}
 		cursor:zone('primary_down', {ax = f.ax, ay = f.ay, bx = f.bx, by = f.by}, function() end)
-		ass:rect(f.ax, f.ay, f.bx, f.by, {color = bg, opacity = config.opacity.timeline, radius = state.radius})
-		local hovered_item, hovered_rect
-		for i, item in ipairs(f.cluster) do
-			local iax = f.ax + f.pad + (i - 1) * (f.icon + f.pad)
-			local rect = {ax = iax, ay = f.ay + f.pad, bx = iax + f.icon, by = f.ay + f.pad + f.icon}
-			local is_hovered = cursor.x >= rect.ax and cursor.x <= rect.bx and cursor.y >= rect.ay and cursor.y <= rect.by
-			-- leader line from the pictogram to the tag's place on the bar
-			local x1, y1, x2, y2 = (rect.ax + rect.bx) / 2, f.by, item.cx, fay
+		-- faint lines from the lens' bottom corners to the slice it shows on the bar
+		local function slant(x1, y1, x2, y2)
 			local w = math.max(1, state.scale) / 2
 			ass:new_event()
-			ass:append(string.format('{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H%s&\\1a&H%02X&\\p1}', 'FFFFFF',
-				round(255 - 255 * (is_hovered and 0.9 or 0.45))))
+			ass:append(string.format('{\\an7\\pos(0,0)\\bord0\\shad0\\1c&HFFFFFF&\\1a&H%02X&\\p1}', round(255 - 255 * 0.3)))
 			ass:append(string.format('m %.1f %.1f l %.1f %.1f l %.1f %.1f l %.1f %.1f{\\p0}',
 				x1 - w, y1, x1 + w, y1, x2 + w, y2, x2 - w, y2))
+		end
+		local x0, x1 = tag_x(f.t0), tag_x(f.t1)
+		slant(f.ax + state.radius, f.by, x0, fay)
+		slant(f.bx - state.radius, f.by, x1, fay)
+		ass:rect(f.ax, f.ay, f.bx, f.by, {color = bg, opacity = config.opacity.timeline, radius = state.radius})
+		local ls = f.label_size
+		ass:txt(f.ax + f.pad * 2, f.by - f.pad, 1, format_time(f.t0, state.duration), {size = ls, color = fg, opacity = 0.6})
+		ass:txt(f.bx - f.pad * 2, f.by - f.pad, 3, format_time(f.t1, state.duration), {size = ls, color = fg, opacity = 0.6})
+		local hovered_item, hovered_rect
+		local tick_w = math.max(1, round(state.scale))
+		for _, item in ipairs(f.cluster) do
+			local ix = round(f.ax + item.lx)
+			local iax = ix - math.floor(f.icon / 2)
+			local rect = {ax = iax, ay = f.ay + f.pad, bx = iax + f.icon, by = f.ay + f.pad + f.icon}
+			local is_hovered = cursor.x >= rect.ax and cursor.x <= rect.bx and cursor.y >= rect.ay and cursor.y <= f.by
+			-- tick under the pictogram down to the lens' bottom edge
+			ass:rect(ix - 0.5, rect.by + round(f.pad / 2), ix - 0.5 + tick_w, f.by, {color = 'ffffff', opacity = is_hovered and 1 or 0.7})
 			if is_hovered then
 				hovered_item, hovered_rect = item, rect
 				ass:rect(rect.ax - 2, rect.ay - 2, rect.bx + 2, rect.by + 2, {color = fg, opacity = 0.2, radius = state.radius})
+				-- and its real place on the bar
+				local rx = round(item.cx) - 0.5
+				ass:rect(rx, fay, rx + tick_w, fby, {color = 'ffffff', opacity = 1})
 			end
 			local icon = wsq_tags.icon(item.tag)
 			if icon then
@@ -784,8 +820,10 @@ function Timeline:render()
 					size = round(f.icon * 0.3), color = fg,
 				})
 			end
-			cursor:zone('primary_down', rect, function() mp.commandv('seek', item.tag.time, 'absolute+exact') end)
+			cursor:zone('primary_down', {ax = rect.ax, ay = rect.ay, bx = rect.bx, by = f.by},
+				function() mp.commandv('seek', item.tag.time, 'absolute+exact') end)
 		end
+		hovered_rect = hovered_rect and {ax = hovered_rect.ax, ay = f.ay, bx = hovered_rect.bx, by = hovered_rect.by}
 		if hovered_rect then
 			ass:tooltip(hovered_rect, wsq_tags.name(hovered_item.tag) .. '  ' .. format_time(hovered_item.tag.time, state.duration), {
 				size = round(self.font_size * wsq_tags.style.name_scale), offset = round(4 * state.scale), margin = tooltip_gap,
