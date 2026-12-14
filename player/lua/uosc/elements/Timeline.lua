@@ -389,6 +389,7 @@ function Timeline:render()
 	-- wsq-icons command). Minimized progress bar: thin ticks above the bar.
 	local tag_boxes, hovered_tag = {}, nil
 	local wsq_fan = nil -- open group of tags: drawn last, above everything
+	local hovered_tag_x = nil
 	-- Tag x from its time only: t2x() shifts everything past the playhead by the line's width,
 	-- which made pictograms jump by a pixel when the progress line passed them.
 	local function tag_x(time) return round(time_ax + (time_width + line_width) * time / state.duration) end
@@ -402,7 +403,10 @@ function Timeline:render()
 			-- Group tags whose pictograms would cover the group's first pictogram (closer than
 			-- group_distance x icon width to it); a group shows that pictogram with a count badge.
 			-- Measured from the first one, not chained, so dense runs split into several groups.
-			local group_distance = icon_size * (wsq_tags.style.group_distance or 1)
+			-- Layout (groups, spacing) from the fully expanded size, so it doesn't change while the
+			-- timeline is still expanding.
+			local layout_size = math.max(8, round((self.size - self.top_border) * 0.8 * wsq_tags.style.icon_scale))
+			local group_distance = layout_size * (wsq_tags.style.group_distance or 1)
 			-- Only tags of the same group (4th field in wsq-tags.conf) are merged.
 			local clusters, last_of_group = {}, {}
 			for _, tag in ipairs(wsq_tags.list) do
@@ -425,13 +429,13 @@ function Timeline:render()
 			table.sort(clusters, function(a, b) return a[1].cx < b[1].cx end)
 			for i, cluster in ipairs(clusters) do
 				local prev = clusters[i - 1]
-				cluster.x = prev and math.max(cluster[1].cx, prev.x + icon_size) or cluster[1].cx
+				cluster.x = prev and math.max(cluster[1].cx, prev.x + layout_size) or cluster[1].cx
 			end
-			local right_limit = bbx - icon_size / 2
+			local right_limit = bbx - layout_size / 2
 			for i = #clusters, 1, -1 do
 				local nxt = clusters[i + 1]
-				local limit = nxt and (nxt.x - icon_size) or right_limit
-				if clusters[i].x > limit then clusters[i].x = math.max(clusters[i][1].cx - icon_size * 4, limit) end
+				local limit = nxt and (nxt.x - layout_size) or right_limit
+				if clusters[i].x > limit then clusters[i].x = math.max(clusters[i][1].cx - layout_size * 4, limit) end
 			end
 
 			local fan_open_key = self.wsq_fan_key
@@ -471,6 +475,7 @@ function Timeline:render()
 					end
 					if hovered_box then
 						hovered_tag = tag
+						hovered_tag_x = cx -- where its pictogram is drawn (it may be moved aside)
 						self.is_hovered = true
 					end
 				else
@@ -496,12 +501,14 @@ function Timeline:render()
 					local fan_ax = clamp(bax, round(cx - fan_w / 2), bbx - fan_w)
 					local fan_by = fay - self.top_border - round(fan_icon * 0.6)
 					local fan_ay = fan_by - fan_h
-					-- hold area reaches higher, the fan may be moved up above lifted time values
-					local hold = {
-						ax = math.min(fan_ax, box.ax), ay = fan_ay - round(self.font_size * 2.5),
-						bx = math.max(fan_ax + fan_w, box.bx), by = box.by,
-					}
-					local in_hold = cursor.x >= hold.ax and cursor.x <= hold.bx and cursor.y >= hold.ay and cursor.y <= hold.by
+					-- The fan stays open while the cursor is on the fan or on the way up to it from the
+					-- group's pictogram (not over neighbouring pictograms). The fan may be moved up above
+					-- lifted time values, so its area reaches higher.
+					local lift = round(self.font_size * 2.5)
+					local in_fan = cursor.x >= fan_ax - 4 and cursor.x <= fan_ax + fan_w + 4
+						and cursor.y >= fan_ay - lift and cursor.y <= fan_by + 4
+					local in_path = cursor.x >= box.ax and cursor.x <= box.bx and cursor.y >= fan_ay - lift and cursor.y <= box.by
+					local in_hold = in_fan or in_path
 					if hovered_box or (fan_open_key == key and in_hold) then
 						self.wsq_fan_key = key
 						self.is_hovered = true
@@ -612,7 +619,7 @@ function Timeline:render()
 	local rendered_thumbnail = false
 	if not wsq_fan and (self.proximity_raw == 0 or self.pressed or hovered_chapter or hovered_tag)
 		and not Elements:v('speed', 'dragging') then
-		local cursor_x = hovered_chapter and t2x(hovered_chapter.time) or hovered_tag and tag_x(hovered_tag.time) or cursor.x
+		local cursor_x = hovered_chapter and t2x(hovered_chapter.time) or hovered_tag and (hovered_tag_x or tag_x(hovered_tag.time)) or cursor.x
 		local hovered_seconds = hovered_chapter and hovered_chapter.time or hovered_tag and hovered_tag.time
 			or self:get_time_at_x(cursor.x)
 
