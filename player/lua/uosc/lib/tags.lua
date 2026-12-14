@@ -4,6 +4,8 @@ Mini-events on the timeline, independent of real chapters.
 - Names:   options.tags_config (default ~~/wsq-tags.conf), one entry per line:
              display name = usable name = icon file [= group]   (e.g. "Pocałunek = pocalunek = [003b].png = A")
            Overlapping pictograms are grouped on the timeline only with ones of the same group.
+           "! priorytet = A, B" - group A is more important: where groups would cover each other,
+           A keeps its pictogram and B shows only the number of its tags.
              display name = code                        (old form: usable name and icon are the code)
            Several entries may share a display or usable name with different icons.
 - Icons:   options.tags_icons folder (default ~~/wsq-tags); icon file as written, or <name>.png, [<name>].png
@@ -95,6 +97,8 @@ local STYLE_KEYS = {
 	picker_size = {56, 16, 256},
 	-- tags closer than this many icon widths to a group's first one join the group (0 = never group)
 	group_distance = {1, 0, 3},
+	-- size of the smaller pictogram shown for a group of tags (x pictogram size)
+	mini_icon_scale = {0.6, 0.3, 1},
 }
 
 function T.load_style()
@@ -117,13 +121,24 @@ function T.load_style()
 end
 
 function T.load_config()
-	T.names, T.icon_cache = {}, {}
+	T.names, T.icon_cache, T.priorities, T.priority_list = {}, {}, {}, {}
 	local text = read_all(expand(options.tags_config))
 	if not text then return end
 	text = text:gsub('^\239\187\191', '') -- UTF-8 BOM
 	for line in (text .. '\n'):gmatch('([^\r\n]*)\r?\n') do
 		line = trim(line)
-		if line ~= '' and not line:match('^[#;]') then
+		local prio = line:match('^!%s*[Pp]riory?tet%s*=%s*(.*)$') or line:match('^!%s*[Pp]riority%s*=%s*(.*)$')
+		if prio then
+			-- "! priorytet = A, B, C": A most important
+			for group in prio:gmatch('[^,>]+') do
+				group = trim(group)
+				if group ~= '' and not T.priorities[group] then
+					T.priorities[group] = #(T.priority_list or {}) + 1
+					T.priority_list = T.priority_list or {}
+					T.priority_list[#T.priority_list + 1] = group
+				end
+			end
+		elseif line ~= '' and not line:match('^[#;]') then
 			local parts = split(line, '%s*=%s*')
 			for i, part in ipairs(parts) do parts[i] = trim(part) end
 			local display, usable, icon, group
@@ -157,6 +172,14 @@ end
 function T.group(tag)
 	local entry = entry_of(tag)
 	return entry and entry.group or ''
+end
+
+-- Rank of a group: 1 = most important ("! priorytet = ..." in wsq-tags.conf); groups not
+-- listed come after the listed ones, tags without a group last.
+function T.priority(group)
+	local list = T.priority_list or {}
+	if T.priorities and T.priorities[group] then return T.priorities[group] end
+	return group == '' and #list + 2 or #list + 1
 end
 
 ---@param tag {code: string, icon?: string}

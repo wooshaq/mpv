@@ -400,14 +400,13 @@ function Timeline:render()
 			local tick_w = math.max(1, round(state.scale))
 			local spec = {}
 
-			-- Group tags whose pictograms would cover the group's first pictogram (closer than
-			-- group_distance x icon width to it); a group shows that pictogram with a count badge.
-			-- Measured from the first one, not chained, so dense runs split into several groups.
-			-- Layout (groups, spacing) from the fully expanded size, so it doesn't change while the
-			-- timeline is still expanding.
+			-- Tags of the same group (4th field in wsq-tags.conf) closer than group_distance x icon
+			-- width to a run's first tag form a run (measured from the first, not chained).
+			-- Layout from the fully expanded size, so it doesn't change while the timeline expands.
 			local layout_size = math.max(8, round((self.size - self.top_border) * 0.8 * wsq_tags.style.icon_scale))
 			local group_distance = layout_size * (wsq_tags.style.group_distance or 1)
-			-- Only tags of the same group (4th field in wsq-tags.conf) are merged.
+			local mini_scale = wsq_tags.style.mini_icon_scale or 0.6
+			local mini_size = math.max(6, round(icon_size * mini_scale))
 			local clusters, last_of_group = {}, {}
 			for _, tag in ipairs(wsq_tags.list) do
 				if tag.time >= 0 and tag.time <= state.duration then
@@ -417,83 +416,121 @@ function Timeline:render()
 					if last and item.cx - last[1].cx < group_distance then
 						last[#last + 1] = item
 					else
-						local cluster = {item}
+						local cluster = {item, group = group, rank = wsq_tags.priority(group)}
 						clusters[#clusters + 1] = cluster
 						last_of_group[group] = cluster
 					end
 				end
 			end
 
-			-- Groups of different types can land on the same spot: place them side by side
-			-- (forward pass pushes right, backward pass keeps them inside the bar).
-			table.sort(clusters, function(a, b) return a[1].cx < b[1].cx end)
-			for i, cluster in ipairs(clusters) do
-				local prev = clusters[i - 1]
-				cluster.x = prev and math.max(cluster[1].cx, prev.x + layout_size) or cluster[1].cx
+			-- Nothing is moved aside: a single tag stands exactly at its time; a run shows one smaller
+			-- pictogram in the middle of its span, with ticks at the real places of its tags.
+			-- Where pictograms would cover each other, the more important group (! priorytet in
+			-- wsq-tags.conf) keeps its pictogram and the other shows only the number of its tags.
+			for _, c in ipairs(clusters) do
+				c.x = (c[1].cx + c[#c].cx) / 2
+				c.w = #c == 1 and layout_size or math.max(6, round(layout_size * mini_scale))
 			end
-			local right_limit = bbx - layout_size / 2
-			for i = #clusters, 1, -1 do
-				local nxt = clusters[i + 1]
-				local limit = nxt and (nxt.x - layout_size) or right_limit
-				if clusters[i].x > limit then clusters[i].x = math.max(clusters[i][1].cx - layout_size * 4, limit) end
+			local order = {}
+			for i, c in ipairs(clusters) do order[i] = c end
+			table.sort(order, function(p, q)
+				if p.rank ~= q.rank then return p.rank < q.rank end
+				if (#p == 1) ~= (#q == 1) then return #p == 1 end
+				return p[1].cx < q[1].cx
+			end)
+			local placed = {}
+			local same_factor = math.min(1, wsq_tags.style.group_distance or 1)
+			for _, c in ipairs(order) do
+				for _, p in ipairs(placed) do
+					local f = p.group == c.group and same_factor or 1
+					if f > 0 and math.abs(p.x - c.x) < (p.w + c.w) / 2 * f - 0.5 then
+						c.pill = true
+						c.blocker = p
+						break
+					end
+				end
+				if not c.pill then placed[#placed + 1] = c end
 			end
 
+			local tick_h = round(3 * state.scale)
 			local fan_open_key = self.wsq_fan_key
 			self.wsq_fan_key = nil
 			for _, cluster in ipairs(clusters) do
 				local first = cluster[1]
 				local cx, tag = round(cluster.x), first.tag
-				if cx ~= first.cx then
-					-- moved aside: mark the real place on the bottom edge
-					local mx = round(first.cx) - 0.5
-					ass:rect(mx, fby - round(3 * state.scale), mx + tick_w, fby, {color = 'ffffff', opacity = text_opacity})
+				local box
+				if #cluster > 1 or cluster.pill then
+					-- ticks at the real places, joined by a thin line along the run's span
+					for i = 1, #cluster do
+						local mx = round(cluster[i].cx) - 0.5
+						ass:rect(mx, fby - tick_h, mx + tick_w, fby, {color = 'ffffff', opacity = text_opacity})
+					end
+					if #cluster > 1 then
+						ass:rect(round(first.cx) - 0.5, fby - tick_h, round(cluster[#cluster].cx) - 0.5 + tick_w,
+							fby - tick_h + tick_w, {color = 'ffffff', opacity = text_opacity * 0.8})
+					end
 				end
-				local box = {
-					ax = round(cx - icon_size / 2), ay = icon_y,
-					bx = round(cx - icon_size / 2) + icon_size, by = icon_y + icon_size, tag = tag,
-				}
-				tag_boxes[#tag_boxes + 1] = box
-				local icon = wsq_tags.icon(tag)
-				if icon then
-					spec[#spec + 1] = string.format('%d,%d,%d,%d,%.3f,%s',
-						box.ax, box.ay, icon_size, icon_size, text_opacity, icon)
-					local lx = round(cx) - 0.5
-					if box.ay > fay then
-						ass:rect(lx, fay, lx + tick_w, box.ay, {color = 'ffffff', opacity = text_opacity})
+				if cluster.pill then
+					-- less important group: only the number of its tags
+					local ph = math.max(round(10 * state.scale), round(icon_size * 0.42))
+					local text = tostring(#cluster)
+					local pw = math.max(ph, round(#text * ph * 0.55 + ph * 0.5))
+					local pby = fby - tick_h - round(1 * state.scale)
+					local pax = round(cx - pw / 2)
+					local blk = cluster.blocker
+					if blk then
+						-- badge on the bottom right corner of the pictogram it would cover
+						-- (on the left one when its tags are before that pictogram)
+						local half = (#blk == 1 and icon_size or mini_size) / 2
+						if cluster.x >= blk.x then
+							pax = round(blk.x + half - pw * 0.35)
+						else
+							pax = round(blk.x - half - pw * 0.65)
+						end
 					end
-					if box.by < fby then
-						ass:rect(lx, box.by, lx + tick_w, fby, {color = 'ffffff', opacity = text_opacity})
-					end
+					box = {ax = pax, ay = pby - ph, bx = pax + pw, by = pby, tag = tag}
+					box.ax = clamp(bax, box.ax, bbx - pw)
+					box.bx = box.ax + pw
+					ass:rect(box.ax, box.ay, box.bx, box.by, {
+						color = fg, opacity = text_opacity, radius = math.floor(ph / 2), border = 1, border_color = bg,
+					})
+					ass:txt((box.ax + box.bx) / 2, (box.ay + box.by) / 2, 5, text, {
+						size = round(ph * 0.85), color = bg, bold = true, opacity = text_opacity,
+					})
 				else
-					ass:rect(cx - 1, fay + 2, cx + 1, fby - 2, {color = fg, opacity = text_opacity * 0.8})
+					local size = #cluster == 1 and icon_size or mini_size
+					local y = #cluster == 1 and icon_y or round(fay + (foreground_size - tick_h - size) / 2)
+					box = {ax = round(cx - size / 2), ay = y, bx = round(cx - size / 2) + size, by = y + size, tag = tag}
+					local icon = wsq_tags.icon(tag)
+					local bottom = #cluster == 1 and fby or fby - tick_h
+					if icon then
+						spec[#spec + 1] = string.format('%d,%d,%d,%d,%.3f,%s', box.ax, box.ay, size, size, text_opacity, icon)
+						local lx = cx - 0.5
+						if box.ay > fay then
+							ass:rect(lx, fay, lx + tick_w, box.ay, {color = 'ffffff', opacity = text_opacity})
+						end
+						if box.by < bottom then
+							ass:rect(lx, box.by, lx + tick_w, bottom, {color = 'ffffff', opacity = text_opacity})
+						end
+					else
+						ass:rect(cx - 1, fay + 2, cx + 1, bottom - 2, {color = fg, opacity = text_opacity * 0.8})
+					end
 				end
+				tag_boxes[#tag_boxes + 1] = box
 				local hovered_box = cursor.x >= box.ax and cursor.x <= box.bx and cursor.y >= box.ay and cursor.y <= box.by
 
-				if #cluster == 1 then
+				if #cluster == 1 and not cluster.pill then
 					if visibility > 0 then
 						cursor:zone('primary_down', box, function() mp.commandv('seek', tag.time, 'absolute+exact') end)
 					end
 					if hovered_box then
 						hovered_tag = tag
-						hovered_tag_x = cx -- where its pictogram is drawn (it may be moved aside)
+						hovered_tag_x = cx
 						self.is_hovered = true
 					end
 				else
-					-- small marks on the bottom edge at the real positions of the grouped tags
-					for i = 2, #cluster do
-						local mx = round(cluster[i].cx) - 0.5
-						ass:rect(mx, fby - round(3 * state.scale), mx + tick_w, fby, {color = 'ffffff', opacity = text_opacity})
-					end
-					-- count badge on the top right corner
-					local r = math.max(6, round(icon_size * 0.2))
-					local bxc, byc = box.bx - round(r * 0.4), box.ay + round(r * 0.4)
-					ass:circle(bxc, byc, r, {color = fg, opacity = text_opacity, border = 1, border_color = bg})
-					ass:txt(bxc, byc, 5, tostring(#cluster), {
-						size = round(r * 1.5), color = bg, bold = true, opacity = text_opacity,
-					})
-
-					-- fan above the bar, opened by hovering the group
-					local key = string.format('%.3f', tag.time)
+					-- fan above the bar, opened by hovering the run's pictogram or number
+					local key = string.format('%.3f|%s', tag.time, cluster.group)
 					local fan_icon = math.max(icon_size, round(28 * state.scale))
 					local pad = round(4 * state.scale)
 					local fan_w = #cluster * fan_icon + (#cluster - 1) * pad + pad * 2
@@ -501,15 +538,13 @@ function Timeline:render()
 					local fan_ax = clamp(bax, round(cx - fan_w / 2), bbx - fan_w)
 					local fan_by = fay - self.top_border - round(fan_icon * 0.6)
 					local fan_ay = fan_by - fan_h
-					-- The fan stays open while the cursor is on the fan or on the way up to it from the
-					-- group's pictogram (not over neighbouring pictograms). The fan may be moved up above
-					-- lifted time values, so its area reaches higher.
+					-- The fan stays open while the cursor is on it or on the way up to it from the
+					-- run's pictogram. The fan may be moved up above lifted time values.
 					local lift = round(self.font_size * 2.5)
 					local in_fan = cursor.x >= fan_ax - 4 and cursor.x <= fan_ax + fan_w + 4
 						and cursor.y >= fan_ay - lift and cursor.y <= fan_by + 4
 					local in_path = cursor.x >= box.ax and cursor.x <= box.bx and cursor.y >= fan_ay - lift and cursor.y <= box.by
-					local in_hold = in_fan or in_path
-					if hovered_box or (fan_open_key == key and in_hold) then
+					if hovered_box or (fan_open_key == key and (in_fan or in_path)) then
 						self.wsq_fan_key = key
 						self.is_hovered = true
 						wsq_fan = {
