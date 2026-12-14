@@ -426,6 +426,24 @@ function Timeline:render()
 					items[#items + 1] = {tag = tag, cx = tag_x(tag.time)}
 				end
 			end
+			-- Tags of the most important group (first in "! priorytet") are borders: a run of any
+			-- other group never goes across one of them (one run before it, the next one after it).
+			local borders = {}
+			if has_priority then
+				for _, group in ipairs(group_order) do
+					if wsq_tags.priority(group) == 1 then
+						for _, item in ipairs(by_group[group]) do borders[#borders + 1] = item.tag.time end
+					end
+				end
+				table.sort(borders)
+			end
+			local function border_between(t1, t2)
+				for _, t in ipairs(borders) do
+					if t > t1 and t < t2 then return true end
+					if t >= t2 then break end
+				end
+				return false
+			end
 			local clusters = {}
 			local max_span = group_distance * 2.5
 			local function finish(run, group)
@@ -454,9 +472,11 @@ function Timeline:render()
 						runs[#runs + 1] = finish(run, group)
 					end
 				end
+				local bordered = has_priority and wsq_tags.priority(group) ~= 1
 				local run = {}
 				for _, item in ipairs(items) do
-					if #run > 0 and (group_distance <= 0 or item.cx - run[#run].cx >= group_distance) then
+					if #run > 0 and (group_distance <= 0 or item.cx - run[#run].cx >= group_distance
+						or (bordered and border_between(run[#run].tag.time, item.tag.time))) then
 						split(run)
 						run = {}
 					end
@@ -469,7 +489,8 @@ function Timeline:render()
 					joined = false
 					for i = 1, #runs - 1 do
 						local p, q = runs[i], runs[i + 1]
-						if q.x - p.x < (p.w + q.w) / 2 - 0.5 then
+						if q.x - p.x < (p.w + q.w) / 2 - 0.5
+							and not (bordered and border_between(p[#p].tag.time, q[1].tag.time)) then
 							local merged = {}
 							for _, item in ipairs(p) do merged[#merged + 1] = item end
 							for _, item in ipairs(q) do merged[#merged + 1] = item end
