@@ -436,7 +436,8 @@ function TopBar:render()
 				local gap = round(size * 0.2)
 				local badge_size = round(self.font_size * 0.75)
 				local cx = round(wsq_left + r + ring + 2 * state.scale)
-				local y = math.max(title_ay, wsq_cover_by and (wsq_cover_by + spacing) or 0) + spacing * 2
+				-- gap under the cover (or chapter line) so the portraits don't stick to it
+				local y = math.max(title_ay, wsq_cover_by or 0) + ring + round(self.font_size * 0.6)
 				local max_by = display.height - round(display.height * 0.18)
 				local count = 0
 				for i = 1, #cast do
