@@ -483,6 +483,38 @@ function Timeline:render()
 					run[#run + 1] = item
 				end
 				if #run > 0 then split(run) end
+				-- an edge tag of a run stays a single pictogram when its full pictogram fits next to the
+				-- (much narrower) mark of the rest of the run and next to the previous mark
+				local rank = wsq_tags.priority(group)
+				local function mark_w(n) return n == 1 and layout_size or ((has_priority and rank == 1) and mini_w or digit_d) end
+				local peeled = {}
+				for _, r in ipairs(runs) do
+					local items = {}
+					for i, item in ipairs(r) do items[i] = item end
+					local lefts, rights = {}, {}
+					local changed = true
+					while changed and #items > 1 do
+						changed = false
+						local first, last = items[1], items[#items]
+						local prev = #lefts > 0 and {x = lefts[#lefts].cx, w = layout_size} or peeled[#peeled]
+						local rest_x = (items[2].cx + last.cx) / 2
+						if rest_x - first.cx >= (layout_size + mark_w(#items - 1)) / 2
+							and (not prev or first.cx - layout_size / 2 >= prev.x + prev.w / 2) then
+							lefts[#lefts + 1] = table.remove(items, 1)
+							changed = true
+						else
+							rest_x = (first.cx + items[#items - 1].cx) / 2
+							if last.cx - rest_x >= (layout_size + mark_w(#items - 1)) / 2 then
+								table.insert(rights, 1, table.remove(items))
+								changed = true
+							end
+						end
+					end
+					for _, item in ipairs(lefts) do peeled[#peeled + 1] = finish({item}, group) end
+					peeled[#peeled + 1] = finish(items, group)
+					for _, item in ipairs(rights) do peeled[#peeled + 1] = finish({item}, group) end
+				end
+				runs = peeled
 				-- join neighbouring runs of this group whose marks would cover each other
 				local joined = group_distance > 0
 				while joined do
