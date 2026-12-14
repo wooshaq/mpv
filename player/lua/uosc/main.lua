@@ -118,8 +118,8 @@ defaults = {
 	cast_cache = '~~/cache/wsq-cast',
 	-- WsQ: cover picture attached to the file (MKV cover.jpg etc.) left of the title
 	cover_mkv = true,
-	-- cover height: 1 = as tall as the title and chapter lines together
-	cover_scale = 1,
+	-- cover height: 1 = as tall as the title and chapter lines together (default 1.5)
+	cover_scale = 1.5,
 }
 options = table_copy(defaults)
 function handle_options(changed_options)

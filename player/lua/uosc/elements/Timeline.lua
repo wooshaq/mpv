@@ -407,34 +407,90 @@ function Timeline:render()
 			local group_distance = layout_size * (wsq_tags.style.group_distance or 1)
 			local mini_scale = wsq_tags.style.mini_icon_scale or 0.6
 			local mini_size = math.max(6, round(icon_size * mini_scale))
-			local clusters, last_of_group = {}, {}
+			-- Runs: tags of one group chained while the gap to the previous one is below
+			-- group_distance; a run longer than 2.5 x that is split at its largest gap (so a tag goes
+			-- with the closer neighbours); runs whose marks would still cover each other are joined.
+			local has_priority = wsq_tags.priority_list and #wsq_tags.priority_list > 0
+			local digit_d = 2 * math.max(round(7 * state.scale), round(layout_size * 0.26))
+			local mini_w = math.max(6, round(layout_size * mini_scale))
+			local by_group, group_order = {}, {}
 			for _, tag in ipairs(wsq_tags.list) do
 				if tag.time >= 0 and tag.time <= state.duration then
-					local item = {tag = tag, cx = tag_x(tag.time)}
 					local group = wsq_tags.group(tag)
-					local last = last_of_group[group]
-					if last and item.cx - last[1].cx < group_distance then
-						last[#last + 1] = item
+					if not by_group[group] then
+						by_group[group] = {}
+						group_order[#group_order + 1] = group
+					end
+					local items = by_group[group]
+					items[#items + 1] = {tag = tag, cx = tag_x(tag.time)}
+				end
+			end
+			local clusters = {}
+			local max_span = group_distance * 2.5
+			local function finish(run, group)
+				run.group, run.rank = group, wsq_tags.priority(group)
+				run.x = (run[1].cx + run[#run].cx) / 2
+				run.w = #run == 1 and layout_size or ((has_priority and run.rank == 1) and mini_w or digit_d)
+				return run
+			end
+			for _, group in ipairs(group_order) do
+				local items = by_group[group]
+				table.sort(items, function(p, q) return p.cx < q.cx end)
+				local runs = {}
+				local function split(run)
+					if #run > 1 and run[#run].cx - run[1].cx > max_span then
+						local gi, gmax = 2, -1
+						for i = 2, #run do
+							local gap = run[i].cx - run[i - 1].cx
+							if gap > gmax then gi, gmax = i, gap end
+						end
+						local left, right = {}, {}
+						for i = 1, gi - 1 do left[#left + 1] = run[i] end
+						for i = gi, #run do right[#right + 1] = run[i] end
+						split(left)
+						split(right)
 					else
-						local cluster = {item, group = group, rank = wsq_tags.priority(group)}
-						clusters[#clusters + 1] = cluster
-						last_of_group[group] = cluster
+						runs[#runs + 1] = finish(run, group)
 					end
 				end
+				local run = {}
+				for _, item in ipairs(items) do
+					if #run > 0 and (group_distance <= 0 or item.cx - run[#run].cx >= group_distance) then
+						split(run)
+						run = {}
+					end
+					run[#run + 1] = item
+				end
+				if #run > 0 then split(run) end
+				-- join neighbouring runs of this group whose marks would cover each other
+				local joined = group_distance > 0
+				while joined do
+					joined = false
+					for i = 1, #runs - 1 do
+						local p, q = runs[i], runs[i + 1]
+						if q.x - p.x < (p.w + q.w) / 2 - 0.5 then
+							local merged = {}
+							for _, item in ipairs(p) do merged[#merged + 1] = item end
+							for _, item in ipairs(q) do merged[#merged + 1] = item end
+							runs[i] = finish(merged, group)
+							table.remove(runs, i + 1)
+							joined = true
+							break
+						end
+					end
+				end
+				for _, r in ipairs(runs) do clusters[#clusters + 1] = r end
 			end
 
 			-- Nothing is moved aside. A single tag: full pictogram exactly at its time. A run of the
-			-- most important group (first in "! priorytet" in wsq-tags.conf; every group when there is
-			-- no such line): one smaller pictogram in the middle of its span. A run of any other group:
+			-- most important group (first in "! priorytet" in wsq-tags.conf): one smaller pictogram in the middle of its span. A run of any other group:
 			-- only the number of its tags in a white circle in the middle of the bar. Runs mark the
 			-- real places of their tags with ticks on the top and bottom edges of the bar.
-			local has_priority = wsq_tags.priority_list and #wsq_tags.priority_list > 0
 			for _, c in ipairs(clusters) do
-				c.x = (c[1].cx + c[#c].cx) / 2
 				if #c == 1 then
-					c.kind, c.w = 'icon', layout_size
-				elseif not has_priority or c.rank == 1 then
-					c.kind, c.w = 'mini', math.max(6, round(layout_size * mini_scale))
+					c.kind = 'icon'
+				elseif has_priority and c.rank == 1 then
+					c.kind = 'mini'
 				else
 					c.kind = 'digit'
 				end
@@ -526,9 +582,6 @@ function Timeline:render()
 				local hovered_box = cursor.x >= box.ax and cursor.x <= box.bx and cursor.y >= box.ay and cursor.y <= box.by
 
 				if #cluster == 1 and cluster.kind == 'icon' then
-					if visibility > 0 then
-						cursor:zone('primary_down', box, function() mp.commandv('seek', tag.time, 'absolute+exact') end)
-					end
 					if hovered_box then
 						hovered_tag = tag
 						hovered_tag_x = cx
@@ -574,9 +627,6 @@ function Timeline:render()
 							ax = lens_ax, ay = lens_ay, bx = lens_ax + lens_w, by = lens_by,
 							t0 = math.max(0, first.tag.time - side), t1 = math.min(state.duration, cluster[n].tag.time + side),
 						}
-					end
-					if visibility > 0 then
-						cursor:zone('primary_down', box, function() mp.commandv('seek', tag.time, 'absolute+exact') end)
 					end
 				end
 			end
@@ -677,9 +727,9 @@ function Timeline:render()
 	local rendered_thumbnail = false
 	if not wsq_fan and (self.proximity_raw == 0 or self.pressed or hovered_chapter or hovered_tag)
 		and not Elements:v('speed', 'dragging') then
-		local cursor_x = hovered_chapter and t2x(hovered_chapter.time) or hovered_tag and (hovered_tag_x or tag_x(hovered_tag.time)) or cursor.x
-		local hovered_seconds = hovered_chapter and hovered_chapter.time or hovered_tag and hovered_tag.time
-			or self:get_time_at_x(cursor.x)
+		-- (a hovered tag pictogram only adds its name: the time follows the cursor, a click seeks there)
+		local cursor_x = hovered_chapter and t2x(hovered_chapter.time) or cursor.x
+		local hovered_seconds = hovered_chapter and hovered_chapter.time or self:get_time_at_x(cursor.x)
 
 		-- Cursor line
 		-- 0.5 to switch when the pixel is half filled in
