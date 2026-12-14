@@ -390,6 +390,7 @@ function Timeline:render()
 	local tag_boxes, hovered_tag = {}, nil
 	local wsq_fan = nil -- open group of tags: drawn last, above everything
 	local hovered_tag_x = nil
+	local hovered_tag_snap = false
 	-- Tag x from its time only: t2x() shifts everything past the playhead by the line's width,
 	-- which made pictograms jump by a pixel when the progress line passed them.
 	local function tag_x(time) return round(time_ax + (time_width + line_width) * time / state.duration) end
@@ -582,8 +583,15 @@ function Timeline:render()
 				local hovered_box = cursor.x >= box.ax and cursor.x <= box.bx and cursor.y >= box.ay and cursor.y <= box.by
 
 				if #cluster == 1 and cluster.kind == 'icon' then
-					if hovered_box then
+					-- lower half of the pictogram (down to the bar's edge) seeks to the tag exactly,
+					-- the upper half acts as the bar (seeks where the cursor is)
+					local lower = {ax = box.ax, ay = round((box.ay + box.by) / 2), bx = box.bx, by = fby}
+					if visibility > 0 then
+						cursor:zone('primary_down', lower, function() mp.commandv('seek', tag.time, 'absolute+exact') end)
+					end
+					if hovered_box or (cursor.x >= lower.ax and cursor.x <= lower.bx and cursor.y >= lower.ay and cursor.y <= lower.by) then
 						hovered_tag = tag
+						hovered_tag_snap = cursor.y >= lower.ay
 						hovered_tag_x = cx
 						self.is_hovered = true
 					end
@@ -727,9 +735,11 @@ function Timeline:render()
 	local rendered_thumbnail = false
 	if not wsq_fan and (self.proximity_raw == 0 or self.pressed or hovered_chapter or hovered_tag)
 		and not Elements:v('speed', 'dragging') then
-		-- (a hovered tag pictogram only adds its name: the time follows the cursor, a click seeks there)
-		local cursor_x = hovered_chapter and t2x(hovered_chapter.time) or cursor.x
-		local hovered_seconds = hovered_chapter and hovered_chapter.time or self:get_time_at_x(cursor.x)
+		-- (upper half of a tag pictogram: time follows the cursor; lower half: the tag's time)
+		local snap = hovered_tag and hovered_tag_snap
+		local cursor_x = hovered_chapter and t2x(hovered_chapter.time) or snap and hovered_tag_x or cursor.x
+		local hovered_seconds = hovered_chapter and hovered_chapter.time or snap and hovered_tag.time
+			or self:get_time_at_x(cursor.x)
 
 		-- Cursor line
 		-- 0.5 to switch when the pixel is half filled in
