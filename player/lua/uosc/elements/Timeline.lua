@@ -444,14 +444,15 @@ function Timeline:render()
 			-- Each stretch of a group's tags (between two borders) is split into single pictograms
 			-- and runs (a number in a circle) so that marks don't cover each other or a border
 			-- pictogram, with as few runs as possible: cost = 10 per run (+ its length), 5 per pixel
-			-- of overlap (up to 20 % of a pictogram's width of overlap is free), up to 25 for cutting
-			-- between two tags closer than a pictogram's width.
+			-- of overlap (icon_overlap x a pictogram's width of overlap is free, 35 % by default), up to 25 for cutting
+			-- between two tags whose pictograms would overlap more than that.
 			local W = layout_size * (wsq_tags.style.group_distance or 1)
 			local max_span = W * 2.5
-			local tol = W * 0.2
+			local tol = W * (wsq_tags.style.icon_overlap or 0.35)
+			local tol_border = W * 0.1 -- a border pictogram is covered less
 			local function finish(run, group)
 				run.group, run.rank = group, wsq_tags.priority(group)
-				run.x = (run[1].cx + run[#run].cx) / 2
+				run.x = run.x_pref or (run[1].cx + run[#run].cx) / 2
 				run.w = #run == 1 and layout_size or ((has_priority and run.rank == 1) and mini_w or digit_d)
 				return run
 			end
@@ -466,12 +467,21 @@ function Timeline:render()
 						if p then
 							local w = i == j and W or run_w
 							local x = (items[i].cx + items[j].cx) / 2
-							local cost = p.cost + math.max(0, p.right - (x - w / 2) - tol) * 5
+							if i < j then
+								-- a run's number (not a time mark: its ticks are) may stand anywhere within its
+								-- span, or half a pictogram beyond it, where it fits; when squeezed, in the middle
+								local lo = math.max(items[i].cx - W / 2, p.right + w / 2)
+								local hi = items[j].cx + W / 2
+								if j == n then hi = math.min(hi, right_edge - w / 2) end
+								x = lo <= hi and math.max(lo, math.min(hi, x)) or (lo + hi) / 2
+							end
+							local cost = p.cost + math.max(0, p.right - (x - w / 2) - (i == 1 and tol_border or tol)) * 5
 							if i < j then cost = cost + 10 + span / W end
-							-- cutting between two close tags costs up to 25 (tight clusters stay together)
-							if i > 1 then cost = cost + math.max(0, W - (items[i].cx - items[i - 1].cx)) / W * 25 end
-							if j == n then cost = cost + math.max(0, x + w / 2 - right_edge - tol) * 5 end
-							if not best[j] or cost < best[j].cost then best[j] = {cost = cost, right = x + w / 2, i = i} end
+							-- cutting between two tags whose pictograms would really overlap costs up to 25 (tight
+							-- clusters stay together; tags with room for their pictograms are cut for free)
+							if i > 1 then cost = cost + math.max(0, W - tol - (items[i].cx - items[i - 1].cx)) / W * 25 end
+							if j == n then cost = cost + math.max(0, x + w / 2 - right_edge - tol_border) * 5 end
+							if not best[j] or cost < best[j].cost then best[j] = {cost = cost, right = x + w / 2, i = i, x = x} end
 						end
 					end
 				end
@@ -479,6 +489,7 @@ function Timeline:render()
 				while j > 0 do
 					local i, run = best[j].i, {}
 					for k = i, j do run[#run + 1] = items[k] end
+					if i < j then run.x_pref = best[j].x end
 					table.insert(runs, 1, run)
 					j = i - 1
 				end

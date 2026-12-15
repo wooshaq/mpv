@@ -98,6 +98,8 @@ local STYLE_KEYS = {
 	picker_size = {56, 16, 256},
 	-- tags closer than this many icon widths to a group's first one join the group (0 = never group)
 	group_distance = {1, 0, 3},
+	-- how much of a pictogram's width may be covered by a neighbour (icons have transparent margins)
+	icon_overlap = {0.35, 0, 0.9},
 	-- size of the smaller pictogram shown for a group of tags (x pictogram size)
 	mini_icon_scale = {0.6, 0.3, 1},
 }
