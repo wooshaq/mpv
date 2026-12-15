@@ -65,6 +65,17 @@ function TopBar:wsq_update_cover(tracks)
 	request_render()
 end
 
+-- WsQ: keep the top bar fully visible while the cursor is over the cover or the cast column
+-- (they reach below the bar, where its proximity would fade it out)
+function TopBar:update_proximity()
+	Element.update_proximity(self)
+	local box = self.wsq_hold
+	if box and (self.wsq_last_visibility or 0) > 0.05 and not cursor.hidden
+		and cursor.x >= box.ax and cursor.x <= box.bx and cursor.y >= box.ay and cursor.y <= box.by then
+		self.proximity_raw, self.proximity = 0, 1
+	end
+end
+
 function TopBar:decide_enabled()
 	if options.top_bar == 'no-border' then
 		self.enabled = not state.border or state.title_bar == false or state.fullscreen
@@ -158,6 +169,8 @@ end
 
 function TopBar:render()
 	local visibility = self:get_visibility()
+	self.wsq_last_visibility = visibility
+	self.wsq_hold = nil
 	if visibility <= 0 then return end
 	local ass = assdraw.ass_new()
 	local ax, bx = self.ax, self.bx
@@ -217,6 +230,7 @@ function TopBar:render()
 			local cw = math.min(round(ch * cover.w / cover.h), round((title_bx - title_ax) * 0.35))
 			wsq_spec[#wsq_spec + 1] = string.format('%d,%d,%d,%d,%.3f,q%d:%s',
 				round(title_ax), round(title_ay), cw, ch, visibility, state.radius, cover.path)
+			self.wsq_hold = {ax = round(title_ax), ay = round(title_ay), bx = round(title_ax) + cw, by = round(title_ay) + ch}
 			title_ax = title_ax + cw + margin
 			wsq_cover_by = title_ay + ch
 		end
@@ -470,14 +484,27 @@ function TopBar:render()
 						local bx = round(cx + r * 1.02)
 						local by = round(cy + r * 0.95)
 						ass:rect(bx - bw / 2, by - badge_size * 1.1, bx + bw / 2, by, {
-							color = 'ffffff', opacity = visibility, radius = round(badge_size * 0.55),
+							color = '000000', opacity = visibility, radius = round(badge_size * 0.55),
 						})
 						ass:txt(bx, by - badge_size * 0.55, 5, text, {
-							size = badge_size, color = '111111', bold = true, opacity = visibility,
+							size = badge_size, color = 'ffffff', bold = true, opacity = visibility,
 						})
 					end
 					cursor:zone('primary_down', box, open_menu)
 					if is_hovered then hovered, hovered_cy = person, cy end
+				end
+				if count > 0 then
+					local hold = {
+						ax = round(cx - r - ring), ay = round(y - ring),
+						bx = round(cx + r * 1.02 + badge_size * 1.5),
+						by = round(y + (count - 1) * (size + gap) + size + ring),
+					}
+					if #cast > count then hold.by = hold.by + gap + size end
+					local h = self.wsq_hold
+					self.wsq_hold = h and {
+						ax = math.min(h.ax, hold.ax), ay = math.min(h.ay, hold.ay),
+						bx = math.max(h.bx, hold.bx), by = math.max(h.by, hold.by),
+					} or hold
 				end
 				local rest = #cast - count
 				if rest > 0 then
@@ -491,11 +518,11 @@ function TopBar:render()
 				if hovered then
 					local label = hovered.name
 					local today = hovered.birth and wsq_vha.age_now and wsq_vha.age_now(hovered.birth)
+					-- the age on the release day is already in the badge: only today's age here
 					local info = {}
-					if hovered.age then info[#info + 1] = (hovered.approx and '~' or '') .. hovered.age .. ' l.' end
 					if today then info[#info + 1] = 'dziś ' .. today end
 					local opts = {size = self.font_size, color = bgt, opacity = visibility}
-					local text = label .. (#info > 0 and ('  ' .. table.concat(info, ' · ')) or '')
+					local text = label .. (#info > 0 and (' · ' .. table.concat(info, ' · ')) or '')
 					local tw = round(text_width(text, opts) + padding * 2)
 					local th = round(self.font_size * 1.5)
 					local tax = round(cx + r + ring + badge_size * 0.8)
