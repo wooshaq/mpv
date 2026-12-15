@@ -5805,25 +5805,39 @@ static struct mp_image *wsq_get_icon(struct MPContext *mpctx, const char *path,
     }
     struct mp_image *res = NULL;
     void *tmp = talloc_new(NULL);
+    // "cut<x0>x<y0>x<x1>x<y1>x<r>:<rest>" = transparent rounded rectangle (output pixels)
+    // punched out of the picture, so OSD drawn under the overlay (a badge) shows through
+    int cut[5] = {0};
+    bool has_cut = false;
+    const char *spec = path;
+    if (strncmp(spec, "cut", 3) == 0) {
+        int nread = 0;
+        if (sscanf(spec + 3, "%dx%dx%dx%dx%d:%n", &cut[0], &cut[1], &cut[2], &cut[3], &cut[4],
+                   &nread) == 5 && nread > 0)
+        {
+            has_cut = true;
+            spec += 3 + nread;
+        }
+    }
     // "circle:<path>" = round photo, "r<px>:<path>" = square photo with rounded corners
     bool circle = false, rounded = false;
     double radius = -1;
-    const char *file = path;
-    if (path[0] == 'q' && path[1] >= '0' && path[1] <= '9') {
+    const char *file = spec;
+    if (spec[0] == 'q' && spec[1] >= '0' && spec[1] <= '9') {
         // "q<px>:<path>" = scaled to the given size with rounded corners
         char *end;
-        double v = strtod(path + 1, &end);
+        double v = strtod(spec + 1, &end);
         if (end[0] == ':') {
             rounded = true;
             radius = v;
             file = end + 1;
         }
-    } else if (strncmp(path, "circle:", 7) == 0) {
+    } else if (strncmp(spec, "circle:", 7) == 0) {
         circle = true;
-        file = path + 7;
-    } else if (path[0] == 'r' && path[1] >= '0' && path[1] <= '9') {
+        file = spec + 7;
+    } else if (spec[0] == 'r' && spec[1] >= '0' && spec[1] <= '9') {
         char *end;
-        double v = strtod(path + 1, &end);
+        double v = strtod(spec + 1, &end);
         if (end[0] == ':') {
             circle = true;
             radius = v;
@@ -5846,6 +5860,26 @@ static struct mp_image *wsq_get_icon(struct MPContext *mpctx, const char *path,
             }
             res = rounded ? wsq_round_rect(img, w, h, radius)
                 : circle ? wsq_circle_cover(img, MPMIN(w, h), radius) : wsq_scale_bgra(img, w, h);
+            if (res && has_cut) {
+                double cx0 = cut[0], cy0 = cut[1], cx1 = cut[2], cy1 = cut[3];
+                double cr = MPMIN(cut[4], MPMIN(cx1 - cx0, cy1 - cy0) / 2.0);
+                double mx = (cx0 + cx1) / 2.0, my = (cy0 + cy1) / 2.0;
+                double hw = (cx1 - cx0) / 2.0, hh = (cy1 - cy0) / 2.0;
+                for (int y = MPMAX(0, (int)cy0 - 1); y < MPMIN(res->h, (int)cy1 + 1); y++) {
+                    uint8_t *row = res->planes[0] + y * res->stride[0];
+                    for (int x = MPMAX(0, (int)cx0 - 1); x < MPMIN(res->w, (int)cx1 + 1); x++) {
+                        double qx = fabs(x + 0.5 - mx) - (hw - cr);
+                        double qy = fabs(y + 0.5 - my) - (hh - cr);
+                        double d = sqrt(MPMAX(qx, 0) * MPMAX(qx, 0) + MPMAX(qy, 0) * MPMAX(qy, 0))
+                                   + MPMIN(MPMAX(qx, qy), 0);
+                        double keep = MPCLAMP(d - cr + 0.5, 0.0, 1.0);
+                        if (keep < 1.0) {
+                            for (int c = 0; c < 4; c++)
+                                row[x * 4 + c] = (uint8_t)lrint(row[x * 4 + c] * keep);
+                        }
+                    }
+                }
+            }
         } else {
             MP_WARN(mpctx, "wsq-icons: cannot load PNG '%s'\n", fpath);
         }

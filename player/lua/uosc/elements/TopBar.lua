@@ -469,24 +469,39 @@ function TopBar:render()
 					local box = {ax = cx - r, ay = cy - r, bx = cx + r, by = cy + r}
 					local is_hovered = get_point_to_rectangle_proximity(cursor, box) == 0
 					ass:circle(cx, cy, r + ring, {color = 'ffffff', opacity = visibility * (is_hovered and 1 or 0.9)})
+					-- age badge on the corner; the photo (an overlay, drawn above the OSD) gets a hole
+					-- of the badge's shape so the badge stays on top
+					local badge
+					if person.age then
+						local text = (person.approx and '~' or '') .. person.age
+						local bw = math.max(badge_size, round(text_width(text, {size = badge_size, bold = true}) + badge_size * 0.5))
+						local bx = round(cx + r * 1.02)
+						local by = round(cy + r * 0.95)
+						badge = {
+							text = text, x = bx, ax = round(bx - bw / 2), ay = round(by - badge_size * 1.1),
+							bx = round(bx + bw / 2), by = by, radius = round(badge_size * 0.55),
+						}
+					end
 					if person.photo then
-						spec[#spec + 1] = string.format('%d,%d,%d,%d,%.3f,circle:%s',
-							round(cx - r), round(cy - r), size, size, visibility, person.photo)
+						local cut = ''
+						if badge then
+							local ox, oy, m = round(cx - r), round(cy - r), math.max(1, round(state.scale))
+							cut = string.format('cut%dx%dx%dx%dx%d:', badge.ax - ox - m, badge.ay - oy - m,
+								badge.bx - ox + m, badge.by - oy + m, badge.radius + m)
+						end
+						spec[#spec + 1] = string.format('%d,%d,%d,%d,%.3f,%scircle:%s',
+							round(cx - r), round(cy - r), size, size, visibility, cut, person.photo)
 					else
 						ass:circle(cx, cy, r, {color = bg, opacity = visibility})
 						ass:txt(cx, cy, 5, person.name:sub(1, 1):upper(), {
 							size = round(size * 0.45), color = fg, opacity = visibility,
 						})
 					end
-					if person.age then
-						local text = (person.approx and '~' or '') .. person.age
-						local bw = math.max(badge_size, round(text_width(text, {size = badge_size, bold = true}) + badge_size * 0.5))
-						local bx = round(cx + r * 1.02)
-						local by = round(cy + r * 0.95)
-						ass:rect(bx - bw / 2, by - badge_size * 1.1, bx + bw / 2, by, {
-							color = '000000', opacity = visibility, radius = round(badge_size * 0.55),
+					if badge then
+						ass:rect(badge.ax, badge.ay, badge.bx, badge.by, {
+							color = '000000', opacity = visibility, radius = badge.radius,
 						})
-						ass:txt(bx, by - badge_size * 0.55, 5, text, {
+						ass:txt(badge.x, (badge.ay + badge.by) / 2, 5, badge.text, {
 							size = badge_size, color = 'ffffff', bold = true, opacity = visibility,
 						})
 					end
