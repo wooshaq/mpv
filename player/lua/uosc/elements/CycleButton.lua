@@ -57,6 +57,8 @@ function CycleButton:init(id, props)
 			value = tonumber(value)
 		end
 
+		-- WsQ: user-data/* properties come as JSON strings ("2")
+		if type(value) == 'string' then value = value:match('^"(.*)"$') or value end
 		value = type(value) == 'boolean' and (value and 'yes' or 'no') or tostring(value or '')
 		local index = itable_find(self.states, function(state) return state.value == value end)
 		self.current_state_index = index or 1

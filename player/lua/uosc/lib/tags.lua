@@ -477,3 +477,30 @@ mp.add_key_binding('t', 'wsq-tags', function() T.open_menu() end)
 
 T.load_config()
 T.load_style()
+
+-- Which tags the timeline shows: 'all', '2' (importance 1-2) or '1' (importance 1 only).
+-- Switched by the "wsq-tags" controls button (user-data/wsq/tag-level), remembered in
+-- ~~/wsq-tags-filter.txt.
+T.level_filter = 'all'
+do
+	local saved = read_all(expand('~~/wsq-tags-filter.txt'))
+	saved = saved and saved:match('^%s*(%S+)')
+	if saved == '1' or saved == '2' or saved == 'all' then T.level_filter = saved end
+end
+function T.visible(tag)
+	if T.level_filter == 'all' then return true end
+	return T.priority(T.group(tag)) <= tonumber(T.level_filter)
+end
+mp.set_property('user-data/wsq/tag-level', T.level_filter)
+mp.observe_property('user-data/wsq/tag-level', 'native', function(_, value)
+	if value ~= '1' and value ~= '2' and value ~= 'all' then return end
+	if value ~= T.level_filter then
+		T.level_filter = value
+		local f = io.open(expand('~~/wsq-tags-filter.txt'), 'w')
+		if f then
+			f:write(value, '\n')
+			f:close()
+		end
+	end
+	request_render()
+end)

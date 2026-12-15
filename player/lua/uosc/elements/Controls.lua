@@ -57,6 +57,9 @@ function Controls:init_options()
 		shuffle = 'toggle:shuffle:shuffle?' .. t('Shuffle'),
 		autoload = 'toggle:hdr_auto:autoload@uosc?' .. t('Autoload'),
 		fullscreen = 'cycle:crop_free:fullscreen:no/yes=fullscreen_exit!?' .. t('Fullscreen'),
+		-- WsQ: which tags the timeline shows (all / importance 1-2 / importance 1), remembered
+		['wsq-tags'] = 'cycle:filter_none:user-data/wsq/tag-level:all=filter_none/2=filter_2!/1=filter_1!?'
+			.. 'Tagi: wszystkie / ważność 1-2 / ważność 1',
 	}
 
 	-- Parse out disposition/config pairs

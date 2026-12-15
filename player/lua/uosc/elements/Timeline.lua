@@ -412,7 +412,7 @@ function Timeline:render()
 			local mini_w = math.max(6, round(layout_size * mini_scale))
 			local by_group, group_order = {}, {}
 			for _, tag in ipairs(wsq_tags.list) do
-				if tag.time >= 0 and tag.time <= state.duration then
+				if tag.time >= 0 and tag.time <= state.duration and wsq_tags.visible(tag) then
 					local group = wsq_tags.group(tag)
 					if not by_group[group] then
 						by_group[group] = {}
@@ -692,8 +692,10 @@ function Timeline:render()
 			local tick_w = math.max(1, round(state.scale))
 			local tick_h = math.max(2, round(2 * state.scale))
 			for _, tag in ipairs(wsq_tags.list) do
-				local x = round(tag_x(tag.time))
-				ass:rect(x, fay - tick_h, x + tick_w, fay + 1, {color = 'ffffff', opacity = 1})
+				if wsq_tags.visible(tag) then
+					local x = round(tag_x(tag.time))
+					ass:rect(x, fay - tick_h, x + tick_w, fay + 1, {color = 'ffffff', opacity = 1})
+				end
 			end
 		end
 	else
