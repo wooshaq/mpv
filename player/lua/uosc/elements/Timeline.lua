@@ -401,16 +401,12 @@ function Timeline:render()
 			local tick_w = math.max(1, round(state.scale))
 			local spec = {}
 
-			-- Tags of the same group (4th field in wsq-tags.conf) closer than group_distance x icon
-			-- width to a run's first tag form a run (measured from the first, not chained).
+			-- Tags are grouped per group (4th field in wsq-tags.conf); see the stretch solver below.
 			-- Layout from the fully expanded size, so it doesn't change while the timeline expands.
 			local layout_size = math.max(8, round((self.size - self.top_border) * 0.8 * wsq_tags.style.icon_scale))
 			local group_distance = layout_size * (wsq_tags.style.group_distance or 1)
 			local mini_scale = wsq_tags.style.mini_icon_scale or 0.6
 			local mini_size = math.max(6, round(icon_size * mini_scale))
-			-- Runs: tags of one group chained while the gap to the previous one is below
-			-- group_distance; a run longer than 2.5 x that is split at its largest gap (so a tag goes
-			-- with the closer neighbours); runs whose marks would still cover each other are joined.
 			local has_priority = wsq_tags.has_priority()
 			local digit_d = 2 * math.max(round(7 * state.scale), round(layout_size * 0.26))
 			local mini_w = math.max(6, round(layout_size * mini_scale))
@@ -445,95 +441,82 @@ function Timeline:render()
 				return false
 			end
 			local clusters = {}
-			local max_span = group_distance * 2.5
+			-- Each stretch of a group's tags (between two borders) is split into single pictograms
+			-- and runs (a number in a circle) so that marks don't cover each other or a border
+			-- pictogram, with as few runs as possible: cost = 10 per run (+ its length), 5 per pixel
+			-- of overlap (up to 20 % of a pictogram's width of overlap is free), up to 25 for cutting
+			-- between two tags closer than a pictogram's width.
+			local W = layout_size * (wsq_tags.style.group_distance or 1)
+			local max_span = W * 2.5
+			local tol = W * 0.2
 			local function finish(run, group)
 				run.group, run.rank = group, wsq_tags.priority(group)
 				run.x = (run[1].cx + run[#run].cx) / 2
 				run.w = #run == 1 and layout_size or ((has_priority and run.rank == 1) and mini_w or digit_d)
 				return run
 			end
+			local function solve(items, left_edge, right_edge, run_w)
+				local n = #items
+				local best = {[0] = {cost = 0, right = left_edge}}
+				for j = 1, n do
+					for i = j, 1, -1 do
+						local span = items[j].cx - items[i].cx
+						if i < j and span > max_span then break end
+						local p = best[i - 1]
+						if p then
+							local w = i == j and W or run_w
+							local x = (items[i].cx + items[j].cx) / 2
+							local cost = p.cost + math.max(0, p.right - (x - w / 2) - tol) * 5
+							if i < j then cost = cost + 10 + span / W end
+							-- cutting between two close tags costs up to 25 (tight clusters stay together)
+							if i > 1 then cost = cost + math.max(0, W - (items[i].cx - items[i - 1].cx)) / W * 25 end
+							if j == n then cost = cost + math.max(0, x + w / 2 - right_edge - tol) * 5 end
+							if not best[j] or cost < best[j].cost then best[j] = {cost = cost, right = x + w / 2, i = i} end
+						end
+					end
+				end
+				local runs, j = {}, n
+				while j > 0 do
+					local i, run = best[j].i, {}
+					for k = i, j do run[#run + 1] = items[k] end
+					table.insert(runs, 1, run)
+					j = i - 1
+				end
+				return runs
+			end
+			local border_x = {}
+			for i, t in ipairs(borders) do border_x[i] = tag_x(t) end
 			for _, group in ipairs(group_order) do
 				local items = by_group[group]
 				table.sort(items, function(p, q) return p.cx < q.cx end)
-				local runs = {}
-				local function split(run)
-					if #run > 1 and run[#run].cx - run[1].cx > max_span then
-						local gi, gmax = 2, -1
-						for i = 2, #run do
-							local gap = run[i].cx - run[i - 1].cx
-							if gap > gmax then gi, gmax = i, gap end
-						end
-						local left, right = {}, {}
-						for i = 1, gi - 1 do left[#left + 1] = run[i] end
-						for i = gi, #run do right[#right + 1] = run[i] end
-						split(left)
-						split(right)
-					else
-						runs[#runs + 1] = finish(run, group)
-					end
-				end
-				local bordered = has_priority and wsq_tags.priority(group) ~= 1
-				local run = {}
-				for _, item in ipairs(items) do
-					if #run > 0 and (group_distance <= 0 or item.cx - run[#run].cx >= group_distance
-						or (bordered and border_between(run[#run].tag.time, item.tag.time))) then
-						split(run)
-						run = {}
-					end
-					run[#run + 1] = item
-				end
-				if #run > 0 then split(run) end
-				-- an edge tag of a run stays a single pictogram when its full pictogram fits next to the
-				-- (much narrower) mark of the rest of the run and next to the previous mark
 				local rank = wsq_tags.priority(group)
-				local function mark_w(n) return n == 1 and layout_size or ((has_priority and rank == 1) and mini_w or digit_d) end
-				local peeled = {}
-				for _, r in ipairs(runs) do
-					local items = {}
-					for i, item in ipairs(r) do items[i] = item end
-					local lefts, rights = {}, {}
-					local changed = true
-					while changed and #items > 1 do
-						changed = false
-						local first, last = items[1], items[#items]
-						local prev = #lefts > 0 and {x = lefts[#lefts].cx, w = layout_size} or peeled[#peeled]
-						local rest_x = (items[2].cx + last.cx) / 2
-						if rest_x - first.cx >= (layout_size + mark_w(#items - 1)) / 2
-							and (not prev or first.cx - layout_size / 2 >= prev.x + prev.w / 2) then
-							lefts[#lefts + 1] = table.remove(items, 1)
-							changed = true
-						else
-							rest_x = (first.cx + items[#items - 1].cx) / 2
-							if last.cx - rest_x >= (layout_size + mark_w(#items - 1)) / 2 then
-								table.insert(rights, 1, table.remove(items))
-								changed = true
+				local run_w = (has_priority and rank == 1) and mini_w or digit_d
+				if group_distance <= 0 then
+					for _, item in ipairs(items) do clusters[#clusters + 1] = finish({item}, group) end
+				else
+					-- stretches between borders (the most important group has none)
+					local bordered = has_priority and rank ~= 1 and #borders > 0
+					local stretch, bi = {}, 1
+					local function flush()
+						if #stretch == 0 then return end
+						local left_edge = bordered and bi > 1 and (border_x[bi - 1] + layout_size / 2) or -math.huge
+						local right_edge = bordered and bi <= #borders and (border_x[bi] - layout_size / 2) or math.huge
+						for _, run in ipairs(solve(stretch, left_edge, right_edge, run_w)) do
+							clusters[#clusters + 1] = finish(run, group)
+						end
+						stretch = {}
+					end
+					for _, item in ipairs(items) do
+						if bordered then
+							while bi <= #borders and borders[bi] < item.tag.time do
+								flush()
+								bi = bi + 1
 							end
 						end
+						stretch[#stretch + 1] = item
 					end
-					for _, item in ipairs(lefts) do peeled[#peeled + 1] = finish({item}, group) end
-					peeled[#peeled + 1] = finish(items, group)
-					for _, item in ipairs(rights) do peeled[#peeled + 1] = finish({item}, group) end
+					flush()
 				end
-				runs = peeled
-				-- join neighbouring runs of this group whose marks would cover each other
-				local joined = group_distance > 0
-				while joined do
-					joined = false
-					for i = 1, #runs - 1 do
-						local p, q = runs[i], runs[i + 1]
-						if q.x - p.x < (p.w + q.w) / 2 - 0.5
-							and not (bordered and border_between(p[#p].tag.time, q[1].tag.time)) then
-							local merged = {}
-							for _, item in ipairs(p) do merged[#merged + 1] = item end
-							for _, item in ipairs(q) do merged[#merged + 1] = item end
-							runs[i] = finish(merged, group)
-							table.remove(runs, i + 1)
-							joined = true
-							break
-						end
-					end
-				end
-				for _, r in ipairs(runs) do clusters[#clusters + 1] = r end
 			end
 
 			-- Nothing is moved aside. A single tag: full pictogram exactly at its time. A run of the
@@ -563,8 +546,9 @@ function Timeline:render()
 			for _, c in ipairs(order) do
 				if c.kind ~= 'digit' then
 					for _, p in ipairs(placed) do
-						local f = p.group == c.group and same_factor or 1
-						if f > 0 and math.abs(p.x - c.x) < (p.w + c.w) / 2 * f - 0.5 then
+						-- marks of one group and the borders were already laid out by the stretch solver
+						local solved = p.group == c.group or (has_priority and (p.rank == 1 or c.rank == 1))
+						if not solved and math.abs(p.x - c.x) < (p.w + c.w) / 2 - 0.5 then
 							c.kind = 'digit'
 							break
 						end
