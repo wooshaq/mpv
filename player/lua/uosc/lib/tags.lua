@@ -322,6 +322,22 @@ function T.save_to_mkv()
 	end
 	path = mp.command_native({'normalize-path', path})
 	local tool_dir = options.tags_mkvtoolnix ~= '' and expand(options.tags_mkvtoolnix) or nil
+	if not tool_dir and state.platform == 'windows' then
+		-- not set: the usual install folders (or MKVToolNix next to mpv-wsq.exe)
+		local candidates = {
+			(os.getenv('ProgramFiles') or 'C:\\Program Files') .. '\\MKVToolNix',
+			(os.getenv('ProgramFiles(x86)') or 'C:\\Program Files (x86)') .. '\\MKVToolNix',
+			(os.getenv('LOCALAPPDATA') or '') .. '\\Programs\\MKVToolNix',
+			expand('~~exe_dir/MKVToolNix'),
+		}
+		for _, dir in ipairs(candidates) do
+			local info = utils.file_info(join_path(dir, 'mkvpropedit.exe'))
+			if info and info.is_file then
+				tool_dir = dir
+				break
+			end
+		end
+	end
 	local function tool(name)
 		if not tool_dir then return name end
 		return join_path(tool_dir, name .. (state.platform == 'windows' and '.exe' or ''))
@@ -341,7 +357,7 @@ function T.save_to_mkv()
 	-- Existing tags (mkvextract exits with 0 and writes nothing when there are none)
 	local res = run({tool('mkvextract'), path, 'tags', old_xml_path})
 	if not res or res.error_string == 'init' then
-		mp.osd_message('Tagi: nie znaleziono mkvextract/mkvpropedit (MKVToolNix w PATH albo tags_mkvtoolnix)', 5)
+		mp.osd_message('Tagi: nie znaleziono MKVToolNix - ustaw tags_mkvtoolnix=<folder MKVToolNix> w script-opts\\uosc.conf', 6)
 		return
 	end
 	local old = read_all(old_xml_path) or ''
