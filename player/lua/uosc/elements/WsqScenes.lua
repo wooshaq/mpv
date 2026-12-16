@@ -61,6 +61,16 @@ function WsqScenes:next_of(kind)
 	return kind.tags[1], 1
 end
 
+-- The kind's scene the film is in now (the last one that has started), nil before the first one.
+function WsqScenes:current_of(kind)
+	local now = (state.time or 0) + 0.5
+	local index
+	for i, tag in ipairs(kind.tags) do
+		if tag.time <= now then index = i else break end
+	end
+	return index
+end
+
 function WsqScenes:jump(kind)
 	local tag, index = self:next_of(kind)
 	mp.commandv('seek', tostring(tag.time), 'absolute+exact')
@@ -155,8 +165,9 @@ function WsqScenes:render()
 
 	if hovered then
 		local kind = hovered.kind
-		local _, index = self:next_of(kind)
-		local text = wsq_tags.name(kind.first) .. (#kind.tags > 1 and ('  ' .. index .. '/' .. #kind.tags) or '')
+		-- the scene the film is in now (a click goes to the next one)
+		local index = self:current_of(kind)
+		local text = wsq_tags.name(kind.first) .. '  ' .. (index or '–') .. '/' .. #kind.tags
 		ass:tooltip(hovered.box, text, {size = round((self.by - self.ay) * 0.45), offset = round(2 * state.scale)})
 	end
 	return ass
