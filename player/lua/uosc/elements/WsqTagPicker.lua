@@ -110,6 +110,7 @@ function WsqTagPicker:render()
 	local actions = {
 		{icon = 'delete', label = 'Usuń najbliższy tag (±3 s)', fn = function() wsq_tags.remove_nearest() end},
 		{icon = 'format_list_bulleted', label = 'Tagi w tym pliku', fn = function() wsq_tags.open_list_menu() end},
+		{icon = 'file_download', label = 'Wyciągnij tagi z MKV do pliku obok filmu', fn = function() wsq_tags.extract_from_mkv() end},
 		{icon = 'save', label = 'Zapisz tagi do MKV (bez remuxu)', fn = function() wsq_tags.save_to_mkv() end},
 	}
 	local a_size = actions_h

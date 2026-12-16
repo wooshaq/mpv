@@ -894,6 +894,20 @@ function Timeline:render()
 		end
 	end
 
+	-- WsQ: the controls row above the timeline moves up above time values lifted over the bar
+	do
+		local lift = 0
+		local margin = round(options.controls_margin * state.scale)
+		for _, lifted in ipairs(self.wsq_lifted) do
+			lift = math.max(lift, (self.ay - margin) - (lifted.ay - tooltip_gap))
+		end
+		lift = math.max(0, round(lift))
+		if lift ~= (self.wsq_controls_lift or 0) then
+			self.wsq_controls_lift = lift
+			Elements:maybe('controls', 'update_dimensions')
+		end
+	end
+
 	-- Hovered time and chapter
 	local rendered_thumbnail = false
 	if not wsq_fan and (self.proximity_raw == 0 or self.pressed or hovered_chapter or hovered_tag)

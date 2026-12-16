@@ -48,6 +48,9 @@
     {"elements/WindowBorder",
 #   include "player/lua/uosc_elements_WindowBorder_lua.inc"
     },
+    {"elements/WsqScenes",
+#   include "player/lua/uosc_elements_WsqScenes_lua.inc"
+    },
     {"elements/WsqTagPicker",
 #   include "player/lua/uosc_elements_WsqTagPicker_lua.inc"
     },

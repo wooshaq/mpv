@@ -276,6 +276,35 @@ function T.save()
 	return true
 end
 
+-- Writes the tags saved in the MKV (WSQ_TAGS) to the file next to the video; an existing
+-- file is kept as .wsqtags.bak.
+function T.extract_from_mkv()
+	local text = metadata_tags()
+	if not text then
+		mp.osd_message('Tagi: w tym pliku nie ma tagów zapisanych w MKV (WSQ_TAGS)', 4)
+		return
+	end
+	if not T.sidecar then
+		mp.osd_message('Tagi: to nie jest plik lokalny')
+		return
+	end
+	local old = read_all(T.sidecar)
+	if old then
+		local b = io.open(T.sidecar .. '.bak', 'wb')
+		if b then
+			b:write(old)
+			b:close()
+		end
+	end
+	T.list, T.source = parse_tags(text), 'mkv'
+	if T.save() then
+		mp.osd_message('Tagi wyciągnięte z MKV do pliku obok filmu (' .. #T.list .. ')'
+			.. (old and ', poprzedni plik: .wsqtags.bak' or ''), 4)
+	end
+	refresh_timeline_size()
+	request_render()
+end
+
 ---@param code string usable name
 ---@param icon? string icon file
 function T.add(code, icon, time)

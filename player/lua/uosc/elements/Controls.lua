@@ -3,6 +3,7 @@ local Button = require('elements/Button')
 local CycleButton = require('elements/CycleButton')
 local ManagedButton = require('elements/ManagedButton')
 local Speed = require('elements/Speed')
+local WsqScenes = require('elements/WsqScenes')
 
 -- sizing:
 --   static - shrink, have highest claim on available space, disappear when there's not enough of it
@@ -186,6 +187,11 @@ function Controls:init_options()
 				})
 				table_assign(control, {element = element, sizing = 'static', scale = 1, ratio = 1})
 			end
+		elseif kind == 'wsq-scenes' then
+			-- WsQ: scenes of the film (one pictogram per kind of tag), width follows their count
+			local element = WsqScenes:new({anchor_id = 'controls', render_order = self.render_order})
+			table_assign(control, {element = element, sizing = 'dynamic', scale = 1, ratio = 0, ratio_min = 0})
+			element.control = control
 		elseif kind == 'speed' then
 			if not Elements.speed then
 				local element = Speed:new({anchor_id = 'controls', render_order = self.render_order})
@@ -302,6 +308,7 @@ function Controls:update_dimensions()
 	-- Container
 	self.bx = display.width - window_border - margin
 	self.by = Elements:v('timeline', 'ay', display.height - window_border) - margin
+		- Elements:v('timeline', 'wsq_controls_lift', 0) -- WsQ: above time values lifted over the bar
 	self.ax, self.ay = window_border + margin, self.by - size
 
 	-- Controls

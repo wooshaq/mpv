@@ -968,10 +968,12 @@ function render()
 		-- images are drawn above the OSD, so hide them while a menu is open
 		if Elements.menu or Elements.wsq_tag_picker then
 			staged[options.tags_overlay_id], staged[options.cast_overlay_id] = nil, nil
+			staged[options.scenes_overlay_id] = nil
 		end
 		wsq_overlay(options.tags_overlay_id, staged[options.tags_overlay_id] or '')
 		wsq_overlay(options.cast_overlay_id, staged[options.cast_overlay_id] or '')
 		wsq_overlay(options.menu_overlay_id, staged[options.menu_overlay_id] or '')
+		wsq_overlay(options.scenes_overlay_id, staged[options.scenes_overlay_id] or '')
 	end
 
 	cursor:decide_keybinds()

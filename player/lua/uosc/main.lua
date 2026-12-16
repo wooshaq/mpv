@@ -29,7 +29,7 @@ defaults = {
 	timeline_cache = true,
 
 	controls =
-	'menu,gap,<video,audio>subtitles,<has_many_audio>audio,<has_many_video>video,<has_many_edition>editions,<stream>stream-quality,gap,space,<video,audio>speed,space,wsq-tags',
+	'menu,gap,<video,audio>subtitles,<has_many_audio>audio,<has_many_video>video,<has_many_edition>editions,<stream>stream-quality,gap,space,<video,audio>speed,space,wsq-scenes,gap,wsq-tags',
 	controls_size = 32,
 	controls_margin = 8,
 	controls_spacing = 2,
@@ -114,6 +114,7 @@ defaults = {
 	vha_hub = '',
 	cast_overlay_id = 62,
 	menu_overlay_id = 63,
+	scenes_overlay_id = 60,
 	cast_online = true,
 	cast_cache = '~~/cache/wsq-cast',
 	-- WsQ: cover picture attached to the file (MKV cover.jpg etc.) left of the title
