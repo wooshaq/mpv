@@ -205,6 +205,14 @@ function T.name(tag)
 end
 
 ---@param icon string file name (with or without extension) or a bare name
+function T.placeholder_path()
+	local own = join_path(expand(options.tags_icons), 'placeholder.png')
+	if file_exists(own) then return own end
+	local shipped = expand('~~exe_dir/uosc/wsq-placeholder.png')
+	if file_exists(shipped) then return shipped end
+	return false
+end
+
 function T.icon_path(icon)
 	if not icon or icon == '' then return false end
 	if T.icon_cache[icon] == nil then
@@ -218,6 +226,8 @@ function T.icon_path(icon)
 			local path = file:match('^%a:[/\\]') and file or join_path(dir, file)
 			if file_exists(path) then found = path break end
 		end
+		-- a pictogram that isn't there (yet): the temporary road works sign
+		if not found then found = T.placeholder_path() end
 		T.icon_cache[icon] = found
 	end
 	return T.icon_cache[icon]
@@ -243,6 +253,7 @@ T.refresh_timeline_size = refresh_timeline_size
 
 function T.load_for_file()
 	T.list, T.source, T.sidecar = {}, nil, nil
+	T.icon_cache = {}
 	local path = mp.get_property_native('path')
 	if path and not is_protocol(path) then
 		T.sidecar = mp.command_native({'normalize-path', path}) .. '.wsqtags'
@@ -276,9 +287,10 @@ function T.save()
 	return true
 end
 
--- New section (kind of tag) with a temporary pictogram: asks for the name, adds
--- "name = name = placeholder.png" to wsq-tags.conf (placeholder.png copied into the icons folder
--- from uosc/wsq-placeholder.png) and puts such a tag at the current moment.
+-- New section (kind of tag): asks for the main (display) name and the pictogram's file name,
+-- adds "name = usable = file" to wsq-tags.conf (usable = the file name without extension) and puts
+-- such a tag at the current moment. Until the file is in the icons folder, the temporary road
+-- works sign shows (uosc/wsq-placeholder.png).
 function T.new_section()
 	local time = state.time or mp.get_property_native('time-pos')
 	local ok, input = pcall(require, 'mp.input')
@@ -286,52 +298,71 @@ function T.new_section()
 		mp.osd_message('Tagi: brak modułu mp.input')
 		return
 	end
+	local function clean(text) return trim((trim(text or ''):gsub('[=|]', ' '))) end
 	input.get({
-		prompt = 'Nazwa nowej sekcji: ',
+		prompt = 'Nazwa główna: ',
 		submit = function(text)
 			input.terminate()
-			local name = trim(text or ''):gsub('[=|]', ' ')
-			name = trim(name)
+			local name = clean(text)
 			if name == '' then return end
-			-- placeholder pictogram in the icons folder
-			local dir = expand(options.tags_icons)
-			local dst = join_path(dir, 'placeholder.png')
-			if not utils.file_info(dst) then
-				if not utils.file_info(dir) then
-					if state.platform == 'windows' then
-						mp.command_native({name = 'subprocess', args = {'cmd', '/c', 'mkdir', dir}, playback_only = false, capture_stdout = true})
-					else
-						mp.command_native({name = 'subprocess', args = {'mkdir', '-p', dir}, playback_only = false})
-					end
-				end
-				local data = read_all(expand('~~exe_dir/uosc/wsq-placeholder.png'))
-				local f = data and io.open(dst, 'wb')
-				if f then
-					f:write(data)
-					f:close()
-				end
-			end
-			-- the section in wsq-tags.conf (unless a section with this usable name exists)
-			local exists = false
-			for _, entry in ipairs(T.names or {}) do
-				if entry.code == name then exists = true end
-			end
-			if not exists then
-				local path = expand(options.tags_config)
-				local old = read_all(path)
-				local f = io.open(path, 'ab')
-				if not f then
-					mp.osd_message('Tagi: nie mogę zapisać ' .. path)
-					return
-				end
-				if old and old ~= '' and not old:match('\n$') then f:write('\r\n') end
-				f:write(name .. ' = ' .. name .. ' = placeholder.png\r\n')
-				f:close()
-				T.load_config()
-			end
-			T.add(name, exists and nil or 'placeholder.png', time)
+			local suggested = name:lower():gsub('%s+', '_') .. '.png'
+			mp.add_timeout(0.05, function()
+				input.get({
+					prompt = 'Nazwa pliku ikony: ',
+					default_text = suggested,
+					cursor_position = #suggested - 3,
+					submit = function(file_text)
+						input.terminate()
+						local file = clean(file_text)
+						if file == '' then file = suggested end
+						if not file:lower():match('%.[%a]+$') then file = file .. '.png' end
+						local usable = file:gsub('%.[%a]+$', '')
+						T.add_section(name, usable, file, time)
+					end,
+				})
+			end)
 		end,
 	})
+end
+
+function T.add_section(name, usable, file, time)
+	-- the placeholder pictogram in the icons folder (shown while the file isn't there)
+	local dir = expand(options.tags_icons)
+	local own = join_path(dir, 'placeholder.png')
+	if not file_exists(own) then
+		if not utils.file_info(dir) then
+			if state.platform == 'windows' then
+				mp.command_native({name = 'subprocess', args = {'cmd', '/c', 'mkdir', dir}, playback_only = false, capture_stdout = true})
+			else
+				mp.command_native({name = 'subprocess', args = {'mkdir', '-p', dir}, playback_only = false})
+			end
+		end
+		local data = read_all(expand('~~exe_dir/uosc/wsq-placeholder.png'))
+		local f = data and io.open(own, 'wb')
+		if f then
+			f:write(data)
+			f:close()
+		end
+	end
+	local exists = false
+	for _, entry in ipairs(T.names or {}) do
+		if entry.code == usable then exists = true end
+	end
+	if not exists then
+		local path = expand(options.tags_config)
+		local old = read_all(path)
+		local f = io.open(path, 'ab')
+		if not f then
+			mp.osd_message('Tagi: nie mogę zapisać ' .. path)
+			return
+		end
+		if old and old ~= '' and not old:match('\n$') then f:write('\r\n') end
+		f:write(name .. ' = ' .. usable .. ' = ' .. file .. '\r\n')
+		f:close()
+		T.load_config()
+	end
+	T.add(usable, file, time)
+	mp.osd_message('Nowa sekcja: ' .. name .. ' (' .. file .. ')' .. (file_exists(join_path(dir, file)) and '' or ' - na razie tymczasowa ikona'), 4)
 end
 
 -- Writes the tags saved in the MKV (WSQ_TAGS) to the file next to the video; an existing
