@@ -188,10 +188,11 @@ function Controls:init_options()
 				table_assign(control, {element = element, sizing = 'static', scale = 1, ratio = 1})
 			end
 		elseif kind == 'wsq-scenes' then
-			-- WsQ: scenes of the film (one pictogram per kind of tag), width follows their count
-			local element = WsqScenes:new({anchor_id = 'controls', render_order = self.render_order})
-			table_assign(control, {element = element, sizing = 'dynamic', scale = 1, ratio = 0, ratio_min = 0})
-			element.control = control
+			-- WsQ: button opening the panel of the film's scenes (one pictogram per kind of tag)
+			local element = WsqScenes:new('control_' .. i, {
+				render_order = self.render_order, anchor_id = 'controls', tooltip = tooltip,
+			})
+			table_assign(control, {element = element, sizing = 'static', scale = 1, ratio = 1})
 		elseif kind == 'speed' then
 			if not Elements.speed then
 				local element = Speed:new({anchor_id = 'controls', render_order = self.render_order})

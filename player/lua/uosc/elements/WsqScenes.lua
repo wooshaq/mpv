@@ -1,19 +1,29 @@
-local Element = require('elements/Element')
+local Button = require('elements/Button')
 
--- WsQ: bar of the film's scenes (controls item "wsq-scenes"): one pictogram per kind of tag
--- (usable name) found in the film, with the number of its scenes in a badge when there is more
--- than one. A click jumps to that kind's next scene (first click the first one, then the second,
--- and so on, round). Kinds of importance 1 are at the end.
+-- WsQ: scenes of the film (controls item "wsq-scenes"). A button that opens a dark panel (like
+-- the timeline lens) above it with one pictogram per kind of tag (usable name) found in the film,
+-- with the number of its scenes in a badge when there is more than one. A click on a pictogram
+-- jumps to that kind's next scene (first click the first one, then the second, and so on, round).
+-- Kinds of importance 1 are at the end. The button closes the panel again.
 
----@class WsqScenes : Element
-local WsqScenes = class(Element)
+---@class WsqScenes : Button
+local WsqScenes = class(Button)
 
-function WsqScenes:new(props) return Class.new(self, props) --[[@as WsqScenes]] end
-function WsqScenes:init(props)
-	Element.init(self, 'wsq_scenes', props)
+function WsqScenes:new(id, props) return Class.new(self, id, props) --[[@as WsqScenes]] end
+function WsqScenes:init(id, props)
+	props.icon = props.icon or 'video_library'
+	props.tooltip = props.tooltip or 'Sceny'
+	props.on_click = function() self:toggle() end
+	Button.init(self, id, props)
 	self.next_index = {}
-	self.count = -1
+	self.open = false
 	self:register_mp_event('file-loaded', function() self.next_index = {} end)
+end
+
+function WsqScenes:toggle()
+	self.open = not self.open
+	self.active = self.open
+	request_render()
 end
 
 -- Kinds of tags in the film, in the order of their first scene; importance 1 at the end.
@@ -43,18 +53,6 @@ function WsqScenes:kinds()
 	return list
 end
 
--- Width wanted in the controls row: one square per kind.
-function WsqScenes:sync_width(count)
-	if count == self.count then return end
-	self.count = count
-	if self.control then
-		-- squares plus the spacing between them
-		self.control.ratio = count > 0 and (count + (count - 1) * options.controls_spacing / options.controls_size) or 0
-		self.control.ratio_min = math.min(1, count)
-		Elements:maybe('controls', 'update_dimensions')
-	end
-end
-
 function WsqScenes:jump(kind)
 	local index = self.next_index[kind.code] or 1
 	if index > #kind.tags then index = 1 end
@@ -64,40 +62,64 @@ function WsqScenes:jump(kind)
 	mp.osd_message(wsq_tags.name(tag) .. '  ' .. index .. '/' .. #kind.tags, 1.5)
 end
 
+-- the panel's rectangle (to keep the controls visible while the cursor is on it)
+function WsqScenes:get_visibility()
+	local panel = self.panel_rect
+	if self.open and panel and cursor.x >= panel.ax and cursor.x <= panel.bx
+		and cursor.y >= panel.ay and cursor.y <= panel.by then
+		return 1
+	end
+	return Button.get_visibility(self)
+end
+
 function WsqScenes:render()
 	local kinds = self:kinds()
-	self:sync_width(#kinds)
+	self.is_clickable = #kinds > 0
+	if #kinds == 0 and self.open then self.open, self.active = false, false end
+	local ass = Button.render(self)
+	self.panel_rect = nil
 	local visibility = self:get_visibility()
-	if visibility <= 0 or #kinds == 0 or not self.ax or self.bx - self.ax < 4 then return end
+	if not ass or not self.open or visibility <= 0 then return ass end
 
-	local ass = assdraw.ass_new()
-	local size = self.by - self.ay
-	local spacing = round(options.controls_spacing * state.scale)
-	local pad = round(size * 0.1)
-	local icon_size = size - pad * 2
+	local size = round((self.by - self.ay) * 1.1)
+	local spacing = round(4 * state.scale)
+	local pad = round(6 * state.scale)
+	local inner = size - round(size * 0.12) * 2
+	local panel_w = #kinds * size + (#kinds - 1) * spacing + pad * 2
+	local margin = round(options.controls_margin * state.scale)
+	local max_w = display.width - margin * 2
+	local per_row = math.max(1, math.floor((max_w - pad * 2 + spacing) / (size + spacing)))
+	local rows = math.ceil(#kinds / per_row)
+	if rows > 1 then panel_w = per_row * size + (per_row - 1) * spacing + pad * 2 end
+	local panel_h = rows * size + (rows - 1) * spacing + pad * 2
+	local pbx = math.min(display.width - margin, self.bx + pad)
+	local pax = math.max(margin, pbx - panel_w)
+	local pby = self.ay - round(6 * state.scale)
+	local pay = pby - panel_h
+	self.panel_rect = {ax = pax, ay = pay, bx = pax + panel_w, by = pby}
+	ass:rect(pax, pay, pax + panel_w, pby, {color = bg, opacity = visibility * config.opacity.timeline, radius = state.radius})
+	cursor:zone('primary_down', self.panel_rect, function() end)
+
 	local spec, hovered = {}, nil
-	local x = self.ax
-	for _, kind in ipairs(kinds) do
-		if x + size > self.bx + 1 then break end
-		local box = {ax = round(x), ay = self.ay, bx = round(x) + size, by = self.by}
-		local is_hovered = get_point_to_rectangle_proximity(cursor, box) == 0
-		if is_hovered then
+	for i, kind in ipairs(kinds) do
+		local col, row = (i - 1) % per_row, math.floor((i - 1) / per_row)
+		local ax = pax + pad + col * (size + spacing)
+		local ay = pay + pad + row * (size + spacing)
+		local box = {ax = ax, ay = ay, bx = ax + size, by = ay + size}
+		if get_point_to_rectangle_proximity(cursor, box) == 0 then
 			hovered = {kind = kind, box = box}
-			ass:rect(box.ax, box.ay, box.bx, box.by, {
-				color = fg, opacity = visibility * 0.15, radius = state.radius,
-			})
+			ass:rect(box.ax, box.ay, box.bx, box.by, {color = fg, opacity = visibility * 0.15, radius = state.radius})
 		end
-		local iax, iay = box.ax + pad, box.ay + pad
-		local cut = ''
+		local iax, iay = ax + round(size * 0.12), ay + round(size * 0.12)
+		local cut, badge = '', nil
 		local n = #kind.tags
-		local badge
 		if n > 1 then
 			-- number of scenes on the top right corner (hole of its shape in the pictogram)
 			local text = tostring(n)
-			local bh = math.max(round(9 * state.scale), round(icon_size * 0.42))
+			local bh = math.max(round(9 * state.scale), round(inner * 0.4))
 			local fs = round(bh * 0.8)
 			local bw = math.max(bh, round(text_width(text, {size = fs, bold = true}) + bh * 0.45))
-			local b1x = iax + icon_size + round(bh * 0.3)
+			local b1x = iax + inner + round(bh * 0.3)
 			local b0x, b0y = b1x - bw, iay - round(bh * 0.25)
 			local m = math.max(1, round(state.scale))
 			cut = string.format('cut%dx%dx%dx%dx%d:', b0x - iax - m, b0y - iay - m, b1x - iax + m, b0y + bh - iay + m,
@@ -106,10 +128,10 @@ function WsqScenes:render()
 		end
 		local icon = wsq_tags.icon(kind.first)
 		if icon then
-			spec[#spec + 1] = string.format('%d,%d,%d,%d,%.3f,%s%s', iax, iay, icon_size, icon_size, visibility, cut, icon)
+			spec[#spec + 1] = string.format('%d,%d,%d,%d,%.3f,%s%s', iax, iay, inner, inner, visibility, cut, icon)
 		else
 			ass:txt((box.ax + box.bx) / 2, (box.ay + box.by) / 2, 5, kind.code:sub(1, 3), {
-				size = round(icon_size * 0.35), color = fg, opacity = visibility,
+				size = round(inner * 0.35), color = fg, opacity = visibility,
 			})
 		end
 		if badge then
@@ -121,7 +143,6 @@ function WsqScenes:render()
 			})
 		end
 		cursor:zone('primary_down', box, function() self:jump(kind) end)
-		x = x + size + spacing
 	end
 	wsq_overlay_stage(options.scenes_overlay_id, table.concat(spec, '|'))
 
