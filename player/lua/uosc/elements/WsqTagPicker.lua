@@ -54,8 +54,12 @@ function WsqTagPicker:render()
 	local cols = math.min(count, 8)
 	local rows = math.ceil(count / cols)
 	local actions_h = round(32 * scale)
+	local actions_count = 5
+	local actions_w = actions_count * actions_h + (actions_count - 1) * gap + padding * 2
 	local function size_for(c)
-		return cols * c + (cols - 1) * gap + padding * 2, rows * c + (rows - 1) * gap + padding * 3 + actions_h
+		-- at least as wide as the row of action buttons
+		return math.max(cols * c + (cols - 1) * gap + padding * 2, actions_w),
+			rows * c + (rows - 1) * gap + padding * 3 + actions_h
 	end
 	local w, h = size_for(cell)
 	while (w > display.width * 0.9 or h > display.height * 0.85) and cell > 16 do
@@ -63,6 +67,7 @@ function WsqTagPicker:render()
 		w, h = size_for(cell)
 	end
 	local ax, ay = round((display.width - w) / 2), round((display.height - h) / 2)
+	local grid_off = round((w - (cols * cell + (cols - 1) * gap + padding * 2)) / 2)
 	local bx, by = ax + w, ay + h
 
 	-- Click outside closes, clicks on the panel are absorbed
@@ -81,7 +86,7 @@ function WsqTagPicker:render()
 	end
 	for i, entry in ipairs(entries) do
 		local col, row = (i - 1) % cols, math.floor((i - 1) / cols)
-		local cax = ax + padding + col * (cell + gap)
+		local cax = ax + padding + grid_off + col * (cell + gap)
 		local cay = ay + padding + row * (cell + gap)
 		local rect = {ax = cax, ay = cay, bx = cax + cell, by = cay + cell}
 		local is_hovered = get_point_to_rectangle_proximity(cursor, rect) == 0
@@ -108,6 +113,7 @@ function WsqTagPicker:render()
 
 	-- Actions under the grid
 	local actions = {
+		{icon = 'add', label = 'Nowa sekcja (tymczasowa ikona) i tag w tym miejscu', fn = function() wsq_tags.new_section() end},
 		{icon = 'delete', label = 'Usuń najbliższy tag (±3 s)', fn = function() wsq_tags.remove_nearest() end},
 		{icon = 'format_list_bulleted', label = 'Tagi w tym pliku', fn = function() wsq_tags.open_list_menu() end},
 		{icon = 'file_download', label = 'Wyciągnij tagi z MKV do pliku obok filmu', fn = function() wsq_tags.extract_from_mkv() end},

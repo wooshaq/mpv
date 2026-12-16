@@ -276,6 +276,64 @@ function T.save()
 	return true
 end
 
+-- New section (kind of tag) with a temporary pictogram: asks for the name, adds
+-- "name = name = placeholder.png" to wsq-tags.conf (placeholder.png copied into the icons folder
+-- from uosc/wsq-placeholder.png) and puts such a tag at the current moment.
+function T.new_section()
+	local time = state.time or mp.get_property_native('time-pos')
+	local ok, input = pcall(require, 'mp.input')
+	if not ok then
+		mp.osd_message('Tagi: brak modułu mp.input')
+		return
+	end
+	input.get({
+		prompt = 'Nazwa nowej sekcji: ',
+		submit = function(text)
+			input.terminate()
+			local name = trim(text or ''):gsub('[=|]', ' ')
+			name = trim(name)
+			if name == '' then return end
+			-- placeholder pictogram in the icons folder
+			local dir = expand(options.tags_icons)
+			local dst = join_path(dir, 'placeholder.png')
+			if not utils.file_info(dst) then
+				if not utils.file_info(dir) then
+					if state.platform == 'windows' then
+						mp.command_native({name = 'subprocess', args = {'cmd', '/c', 'mkdir', dir}, playback_only = false, capture_stdout = true})
+					else
+						mp.command_native({name = 'subprocess', args = {'mkdir', '-p', dir}, playback_only = false})
+					end
+				end
+				local data = read_all(expand('~~exe_dir/uosc/wsq-placeholder.png'))
+				local f = data and io.open(dst, 'wb')
+				if f then
+					f:write(data)
+					f:close()
+				end
+			end
+			-- the section in wsq-tags.conf (unless a section with this usable name exists)
+			local exists = false
+			for _, entry in ipairs(T.names or {}) do
+				if entry.code == name then exists = true end
+			end
+			if not exists then
+				local path = expand(options.tags_config)
+				local old = read_all(path)
+				local f = io.open(path, 'ab')
+				if not f then
+					mp.osd_message('Tagi: nie mogę zapisać ' .. path)
+					return
+				end
+				if old and old ~= '' and not old:match('\n$') then f:write('\r\n') end
+				f:write(name .. ' = ' .. name .. ' = placeholder.png\r\n')
+				f:close()
+				T.load_config()
+			end
+			T.add(name, exists and nil or 'placeholder.png', time)
+		end,
+	})
+end
+
 -- Writes the tags saved in the MKV (WSQ_TAGS) to the file next to the video; an existing
 -- file is kept as .wsqtags.bak.
 function T.extract_from_mkv()
