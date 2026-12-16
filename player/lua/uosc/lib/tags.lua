@@ -289,8 +289,8 @@ end
 
 -- New section (kind of tag): asks for the main (display) name and the pictogram's file name,
 -- adds "name = usable = file" to wsq-tags.conf (usable = the file name without extension) and puts
--- such a tag at the current moment. Until the file is in the icons folder, the temporary road
--- works sign shows (uosc/wsq-placeholder.png).
+-- such a tag at the current moment. When the pictogram file doesn't exist, it is created as a copy
+-- of the placeholder (road works sign, uosc/wsq-placeholder.png), ready to be overwritten.
 function T.new_section()
 	local time = state.time or mp.get_property_native('time-pos')
 	local ok, input = pcall(require, 'mp.input')
@@ -326,10 +326,11 @@ function T.new_section()
 end
 
 function T.add_section(name, usable, file, time)
-	-- the placeholder pictogram in the icons folder (shown while the file isn't there)
+	-- the section's own pictogram file, a copy of the placeholder, ready to be overwritten
 	local dir = expand(options.tags_icons)
-	local own = join_path(dir, 'placeholder.png')
-	if not file_exists(own) then
+	local target = file:match('^%a:[/\\]') and file or join_path(dir, file)
+	local created = false
+	if not file_exists(target) then
 		if not utils.file_info(dir) then
 			if state.platform == 'windows' then
 				mp.command_native({name = 'subprocess', args = {'cmd', '/c', 'mkdir', dir}, playback_only = false, capture_stdout = true})
@@ -337,11 +338,13 @@ function T.add_section(name, usable, file, time)
 				mp.command_native({name = 'subprocess', args = {'mkdir', '-p', dir}, playback_only = false})
 			end
 		end
-		local data = read_all(expand('~~exe_dir/uosc/wsq-placeholder.png'))
-		local f = data and io.open(own, 'wb')
+		local placeholder = T.placeholder_path()
+		local data = placeholder and read_all(placeholder)
+		local f = data and io.open(target, 'wb')
 		if f then
 			f:write(data)
 			f:close()
+			created = true
 		end
 	end
 	local exists = false
@@ -363,7 +366,8 @@ function T.add_section(name, usable, file, time)
 		T.load_config()
 	end
 	T.add(usable, file, time)
-	mp.osd_message('Nowa sekcja: ' .. name .. ' (' .. file .. ')' .. (file_exists(join_path(dir, file)) and '' or ' - na razie tymczasowa ikona'), 4)
+	T.icon_cache = {}
+	mp.osd_message('Nowa sekcja: ' .. name .. ' (' .. file .. ')' .. (created and ' - ikona tymczasowa, podmień plik' or ''), 4)
 end
 
 -- Writes the tags saved in the MKV (WSQ_TAGS) to the file next to the video; an existing
