@@ -715,26 +715,27 @@ function Timeline:render()
 				local fan_icon = math.max(icon_size, round(28 * state.scale))
 				local pad = round(4 * state.scale)
 				local n = #cluster
-				local span_px = cluster[n].cx - first.cx
+				-- distances from the exact times (positions on the bar are whole pixels)
+				local px_per_sec = (time_width + line_width) / state.duration
+				local span_px = (cluster[n].tag.time - first.tag.time) * px_per_sec
 				local min_gap = math.huge
-				for i = 2, n do min_gap = math.min(min_gap, cluster[i].cx - cluster[i - 1].cx) end
+				for i = 2, n do min_gap = math.min(min_gap, (cluster[i].tag.time - cluster[i - 1].tag.time) * px_per_sec) end
 				local m = 1
-				if n > 1 then m = math.max(1, (fan_icon + pad) / math.max(min_gap, 0.5)) end
+				if n > 1 then m = math.max(1, (fan_icon + pad) / math.max(min_gap, 0.02)) end
 				local label_size = math.max(8, round(self.font_size * 0.65))
 				local label_w = round(label_size * 0.55 * (state.duration >= 3600 and 7 or 5))
 				local margin = math.max(round(fan_icon / 2 + pad * 2), label_w + pad * 2)
 				local max_w = (bbx - bax) - pad * 2
-				if span_px * m + margin * 2 > max_w then m = math.max(0.1, (max_w - margin * 2) / math.max(span_px, 1)) end
+				if span_px * m + margin * 2 > max_w then m = math.max(0.1, (max_w - margin * 2) / math.max(span_px, 0.01)) end
 				local lens_w = round(span_px * m + margin * 2)
 				local lens_h = fan_icon + pad * 3 + label_size
 				local lens_ax = clamp(bax, round(anchor_x - lens_w / 2), bbx - lens_w)
 				local lens_by = fay - self.top_border - round(4 * state.scale)
 				local lens_ay = lens_by - lens_h
-				local px_per_sec = (time_width + line_width) / state.duration
 				local side = margin / m / px_per_sec
 				local items = {}
 				for i, item in ipairs(cluster) do
-					items[i] = {tag = item.tag, cx = item.cx, lx = margin + (item.cx - first.cx) * m}
+					items[i] = {tag = item.tag, cx = item.cx, lx = margin + (item.tag.time - first.tag.time) * px_per_sec * m}
 				end
 				local lift = round(self.font_size * 2.5)
 				local in_fan = cursor.x >= lens_ax - 4 and cursor.x <= lens_ax + lens_w + 4
@@ -858,7 +859,10 @@ function Timeline:render()
 				size = time_opts.size, offset = tooltip_gap, margin = tooltip_gap, responsive = false,
 				timestamp = options.time_precision > 0, width_overwrite = bx - ax,
 			}
-			local box = ass:tooltip({ax = ax, ay = bay, bx = bx, by = bby}, timestamp, opts)
+			-- an open lens stands right above the bar: a value under it goes above the lens
+			local above = bay
+			if wsq_fan and bx >= wsq_fan.ax and ax <= wsq_fan.bx then above = wsq_fan.ay end
+			local box = ass:tooltip({ax = ax, ay = above, bx = bx, by = bby}, timestamp, opts)
 			local padding_x = round(time_opts.size / 3)
 			local cx = clamp(tooltip_gap + (bx - ax) / 2 + padding_x, (ax + bx) / 2,
 				display.width - tooltip_gap - (bx - ax) / 2 - padding_x)
@@ -991,13 +995,7 @@ function Timeline:render()
 	-- WsQ: lens of a run of tags: magnified slice of the timeline, pictograms at their real places
 	if wsq_fan then
 		local f = wsq_fan
-		-- above any time value lifted over the bar under it (bar > time > lens)
-		for _, lifted in ipairs(self.wsq_lifted or {}) do
-			if lifted.bx >= f.ax and lifted.ax <= f.bx and f.by > lifted.ay - tooltip_gap then
-				local dy = f.by - (lifted.ay - tooltip_gap)
-				f.ay, f.by = f.ay - dy, f.by - dy
-			end
-		end
+		-- the lens stands right above the bar; time values lifted under it went above it (bar > lens > time)
 		local spec = {}
 		cursor:zone('primary_down', {ax = f.ax, ay = f.ay, bx = f.bx, by = f.by}, function() end)
 		-- faint lines from the lens' bottom corners to the slice it shows on the bar
