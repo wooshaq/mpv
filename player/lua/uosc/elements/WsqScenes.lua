@@ -15,9 +15,7 @@ function WsqScenes:init(id, props)
 	props.tooltip = props.tooltip or 'Sceny'
 	props.on_click = function() self:toggle() end
 	Button.init(self, id, props)
-	self.next_index = {}
 	self.open = false
-	self:register_mp_event('file-loaded', function() self.next_index = {} end)
 end
 
 function WsqScenes:toggle()
@@ -53,11 +51,18 @@ function WsqScenes:kinds()
 	return list
 end
 
+-- The kind's next scene after the current position (the first one again after the last);
+-- its number is its order on the timeline.
+function WsqScenes:next_of(kind)
+	local now = (state.time or 0) + 0.5
+	for i, tag in ipairs(kind.tags) do
+		if tag.time > now then return tag, i end
+	end
+	return kind.tags[1], 1
+end
+
 function WsqScenes:jump(kind)
-	local index = self.next_index[kind.code] or 1
-	if index > #kind.tags then index = 1 end
-	local tag = kind.tags[index]
-	self.next_index[kind.code] = index + 1
+	local tag, index = self:next_of(kind)
 	mp.commandv('seek', tostring(tag.time), 'absolute+exact')
 	mp.osd_message(wsq_tags.name(tag) .. '  ' .. index .. '/' .. #kind.tags, 1.5)
 end
@@ -81,20 +86,22 @@ function WsqScenes:render()
 	local visibility = self:get_visibility()
 	if not ass or not self.open or visibility <= 0 then return ass end
 
-	local size = round((self.by - self.ay) * 1.1)
-	local spacing = round(4 * state.scale)
-	local pad = round(6 * state.scale)
+	local size = self.by - self.ay
+	local spacing = round(2 * state.scale)
+	local pad = round(3 * state.scale)
 	local inner = size - round(size * 0.12) * 2
-	local panel_w = #kinds * size + (#kinds - 1) * spacing + pad * 2
+	-- the panel stands next to the button (on its left, in the controls row); when the kinds don't
+	-- fit in one row, more rows go upwards
 	local margin = round(options.controls_margin * state.scale)
-	local max_w = display.width - margin * 2
-	local per_row = math.max(1, math.floor((max_w - pad * 2 + spacing) / (size + spacing)))
+	local gap = round(4 * state.scale)
+	local max_w = self.ax - gap - margin
+	local per_row = math.max(1, math.min(#kinds, math.floor((max_w - pad * 2 + spacing) / (size + spacing))))
 	local rows = math.ceil(#kinds / per_row)
-	if rows > 1 then panel_w = per_row * size + (per_row - 1) * spacing + pad * 2 end
+	local panel_w = per_row * size + (per_row - 1) * spacing + pad * 2
 	local panel_h = rows * size + (rows - 1) * spacing + pad * 2
-	local pbx = math.min(display.width - margin, self.bx + pad)
-	local pax = math.max(margin, pbx - panel_w)
-	local pby = self.ay - round(6 * state.scale)
+	local pbx = self.ax - gap
+	local pax = pbx - panel_w
+	local pby = self.by + pad
 	local pay = pby - panel_h
 	self.panel_rect = {ax = pax, ay = pay, bx = pax + panel_w, by = pby}
 	ass:rect(pax, pay, pax + panel_w, pby, {color = bg, opacity = visibility * config.opacity.timeline, radius = state.radius})
@@ -148,8 +155,7 @@ function WsqScenes:render()
 
 	if hovered then
 		local kind = hovered.kind
-		local index = self.next_index[kind.code] or 1
-		if index > #kind.tags then index = 1 end
+		local _, index = self:next_of(kind)
 		local text = wsq_tags.name(kind.first) .. (#kind.tags > 1 and ('  ' .. index .. '/' .. #kind.tags) or '')
 		ass:tooltip(hovered.box, text, {size = round((self.by - self.ay) * 0.45), offset = round(2 * state.scale)})
 	end
