@@ -433,7 +433,7 @@ function Timeline:render()
 			local max_span = W * 2.5
 			local tol = W * (wsq_tags.style.icon_overlap or 0.35)
 			local tol_border = W * 0.1 -- a border pictogram is covered less
-			local badge_w = round(digit_d * 1.3)
+			local badge_w = round(layout_size * 0.15) -- the "+N" badge sticks out of the pictogram's corner this much
 			local reach = W * 1.5
 			local ATTACH = 8
 			local function finish(run, group)
@@ -677,12 +677,15 @@ function Timeline:render()
 				end
 			end
 			-- full pictogram of one tag at its exact place; lower half seeks to it exactly
-			local function single(tag, cx)
+			local function icon_box(tag, cx)
 				local y = round(fay + (foreground_size - icon_size) / 2)
-				local box = {ax = round(cx - icon_size / 2), ay = y, bx = round(cx - icon_size / 2) + icon_size, by = y + icon_size, tag = tag}
+				return {ax = round(cx - icon_size / 2), ay = y, bx = round(cx - icon_size / 2) + icon_size, by = y + icon_size, tag = tag}
+			end
+			local function single(tag, cx, cut, no_hover)
+				local box = icon_box(tag, cx)
 				local icon = wsq_tags.icon(tag)
 				if icon then
-					spec[#spec + 1] = string.format('%d,%d,%d,%d,%.3f,%s', box.ax, box.ay, icon_size, icon_size, text_opacity, icon)
+					spec[#spec + 1] = string.format('%d,%d,%d,%d,%.3f,%s%s', box.ax, box.ay, icon_size, icon_size, text_opacity, cut or '', icon)
 					local lx = cx - 0.5
 					if box.ay > fay then ass:rect(lx, fay, lx + tick_w, box.ay, {color = 'ffffff', opacity = text_opacity}) end
 					if box.by < fby then ass:rect(lx, box.by, lx + tick_w, fby, {color = 'ffffff', opacity = text_opacity}) end
@@ -696,7 +699,7 @@ function Timeline:render()
 				end
 				local in_box = cursor.x >= box.ax and cursor.x <= box.bx and cursor.y >= box.ay and cursor.y <= box.by
 				local in_lower = cursor.x >= lower.ax and cursor.x <= lower.bx and cursor.y >= lower.ay and cursor.y <= lower.by
-				if in_box or in_lower then
+				if (in_box or in_lower) and not no_hover then
 					hovered_tag = tag
 					hovered_tag_snap = cursor.y >= lower.ay
 					hovered_tag_x = cx
@@ -705,7 +708,7 @@ function Timeline:render()
 			end
 			-- lens just above the bar, opened by hovering the run's number or a "+N" badge:
 			-- a magnified slice of the timeline with the tags' pictograms at their real places
-			local function lens(cluster, box, anchor_x)
+			local function lens(cluster, box, anchor_x, title_tag)
 				local first = cluster[1]
 				local hovered_box = cursor.x >= box.ax and cursor.x <= box.bx and cursor.y >= box.ay and cursor.y <= box.by
 				local key = string.format('%.3f|%s', first.tag.time, cluster.group)
@@ -744,6 +747,7 @@ function Timeline:render()
 						cluster = items, icon = fan_icon, pad = pad, label_size = label_size,
 						ax = lens_ax, ay = lens_ay, bx = lens_ax + lens_w, by = lens_by,
 						t0 = math.max(0, first.tag.time - side), t1 = math.min(state.duration, cluster[n].tag.time + side),
+						title_tag = title_tag,
 					}
 				end
 			end
@@ -752,20 +756,30 @@ function Timeline:render()
 				if cluster.kind == 'border' then
 					local lead = cluster.lead
 					ticks(cluster, lead)
-					single(lead.tag, round(lead.cx))
+					local lx = round(lead.cx)
 					if #cluster > 1 then
-						-- "+N" badge right next to the border pictogram
+						-- small "+N" badge on the pictogram's top right corner (the pictogram, an overlay drawn
+						-- above the OSD, gets a hole of the badge's shape); hovering the pictogram shows its
+						-- name and the lens with the tags hung on it
+						local box = icon_box(lead.tag, lx)
 						local text = '+' .. (#cluster - 1)
-						local bh = digit_r * 2
-						local bw = math.max(bh, round(text_width(text, {size = round(digit_r * 1.2), bold = true}) + digit_r))
-						local bax_ = round(lead.cx + icon_size / 2 + round(1 * state.scale))
-						local box = {ax = bax_, ay = digit_y - digit_r, bx = bax_ + bw, by = digit_y + digit_r, tag = lead.tag}
-						ass:rect(box.ax, box.ay, box.bx, box.by, {color = 'ffffff', opacity = text_opacity, radius = digit_r})
-						ass:txt((box.ax + box.bx) / 2, digit_y, 5, text, {
-							size = round(digit_r * 1.2), color = '000000', bold = true, opacity = text_opacity,
+						local bh = math.max(round(9 * state.scale), round(icon_size * 0.36))
+						local fs = round(bh * 0.8)
+						local bw = math.max(bh, round(text_width(text, {size = fs, bold = true}) + bh * 0.45))
+						local b1x = box.bx + round(bh * 0.35)
+						local b0x, b0y = b1x - bw, box.ay - round(bh * 0.2)
+						local m = math.max(1, round(state.scale))
+						local cut = string.format('cut%dx%dx%dx%dx%d:', b0x - box.ax - m, b0y - box.ay - m,
+							b1x - box.ax + m, b0y + bh - box.ay + m, math.floor(bh / 2) + m)
+						single(lead.tag, lx, cut, true)
+						ass:rect(b0x, b0y, b1x, b0y + bh, {color = 'ffffff', opacity = text_opacity, radius = math.floor(bh / 2)})
+						ass:txt((b0x + b1x) / 2, b0y + bh / 2, 5, text, {
+							size = fs, color = '000000', bold = true, opacity = text_opacity,
 						})
-						tag_boxes[#tag_boxes + 1] = box
-						lens(cluster, box, (box.ax + box.bx) / 2)
+						lens(cluster, {ax = box.ax, ay = math.min(box.ay, b0y), bx = math.max(box.bx, b1x), by = box.by, tag = lead.tag},
+							lx, lead.tag)
+					else
+						single(lead.tag, lx)
 					end
 				elseif cluster.kind == 'digit' then
 					ticks(cluster)
@@ -1029,8 +1043,10 @@ function Timeline:render()
 				function() mp.commandv('seek', item.tag.time, 'absolute+exact') end)
 		end
 		hovered_rect = hovered_rect and {ax = hovered_rect.ax, ay = f.ay, bx = hovered_rect.bx, by = hovered_rect.by}
-		if hovered_rect then
-			ass:tooltip(hovered_rect, wsq_tags.name(hovered_item.tag) .. '  ' .. format_time(hovered_item.tag.time, state.duration), {
+		local title_tag = hovered_item and hovered_item.tag or f.title_tag
+		if title_tag then
+			ass:tooltip(hovered_rect or {ax = f.ax, ay = f.ay, bx = f.bx, by = f.by},
+				wsq_tags.name(title_tag) .. '  ' .. format_time(title_tag.time, state.duration), {
 				size = round(self.font_size * wsq_tags.style.name_scale), offset = round(4 * state.scale), margin = tooltip_gap,
 				bold = true, responsive = false,
 			})
