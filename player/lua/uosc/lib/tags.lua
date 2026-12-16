@@ -84,7 +84,7 @@ local function serialize_tags()
 	for _, tag in ipairs(T.list) do
 		lines[#lines + 1] = format_tag_time(tag.time) .. '=' .. tag.code .. (tag.icon and ('|' .. tag.icon) or '')
 	end
-	return table.concat(lines, '\n') .. '\n'
+	return table.concat(lines, '\n') -- no empty line at the end
 end
 
 -- key = {default, min, max}
@@ -356,8 +356,9 @@ function T.add_section(name, usable, file, time)
 			mp.osd_message('Tagi: nie mogę zapisać ' .. path)
 			return
 		end
+		-- new line after the last one, without leaving an empty line at the end
 		if old and old ~= '' and not old:match('\n$') then f:write('\r\n') end
-		f:write(name .. ' = ' .. usable .. ' = ' .. file .. '\r\n')
+		f:write(name .. ' = ' .. usable .. ' = ' .. file)
 		f:close()
 		T.load_config()
 	end
