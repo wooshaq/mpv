@@ -422,50 +422,77 @@ function Timeline:render()
 					items[#items + 1] = {tag = tag, cx = tag_x(tag.time)}
 				end
 			end
-			-- Tags of the most important group (first in "! priorytet") are borders: a run of any
-			-- other group never goes across one of them (one run before it, the next one after it).
-			local borders = {}
-			if has_priority then
-				for _, group in ipairs(group_order) do
-					if wsq_tags.priority(group) == 1 then
-						for _, item in ipairs(by_group[group]) do borders[#borders + 1] = item.tag.time end
-					end
-				end
-				table.sort(borders)
-			end
-			local function border_between(t1, t2)
-				for _, t in ipairs(borders) do
-					if t > t1 and t < t2 then return true end
-					if t >= t2 then break end
-				end
-				return false
-			end
 			local clusters = {}
-			-- Each stretch of a group's tags (between two borders) is split into single pictograms
-			-- and runs (a number in a circle) so that marks don't cover each other or a border
-			-- pictogram, with as few runs as possible: cost = 10 per run (+ its length), 5 per pixel
-			-- of overlap (icon_overlap x a pictogram's width of overlap is free, 35 % by default), up to 25 for cutting
-			-- between two tags whose pictograms would overlap more than that.
+			-- Each stretch of a group's tags (between two border pictograms) is split into single
+			-- pictograms and runs (a number in a circle) so that marks don't cover each other, with as
+			-- few runs as possible: cost = 10 per run (+ its length), 5 per pixel of overlap
+			-- (icon_overlap x a pictogram's width of overlap is free, 35 % by default), up to 25 for
+			-- cutting between two tags whose pictograms would overlap more than that, 8 for hanging
+			-- the stretch's first / last tags on the neighbouring border pictogram's "+N" badge.
 			local W = layout_size * (wsq_tags.style.group_distance or 1)
 			local max_span = W * 2.5
 			local tol = W * (wsq_tags.style.icon_overlap or 0.35)
 			local tol_border = W * 0.1 -- a border pictogram is covered less
+			local badge_w = round(digit_d * 1.3)
+			local reach = W * 1.5
+			local ATTACH = 8
 			local function finish(run, group)
 				run.group, run.rank = group, wsq_tags.priority(group)
 				run.x = run.x_pref or (run[1].cx + run[#run].cx) / 2
-				run.w = #run == 1 and layout_size or ((has_priority and run.rank == 1) and mini_w or digit_d)
+				run.w = #run == 1 and layout_size or digit_d
+				run.kind = #run == 1 and 'icon' or 'digit'
 				return run
 			end
-			local function solve(items, left_edge, right_edge, run_w)
+
+			-- Border pictograms (importance 1, "! priorytet" first group or "= 1"): always full size at
+			-- their exact place. Border tags closer than a pictogram form one border run: the first
+			-- one's pictogram with a "+N" badge (the rest and the tags hung on it, shown in the lens).
+			local bruns = {}
+			if has_priority then
+				local bitems = {}
+				for _, group in ipairs(group_order) do
+					if wsq_tags.priority(group) == 1 then
+						for _, item in ipairs(by_group[group]) do
+							item.group = group
+							bitems[#bitems + 1] = item
+						end
+					end
+				end
+				table.sort(bitems, function(p, q) return p.cx < q.cx end)
+				for _, item in ipairs(bitems) do
+					local last = bruns[#bruns]
+					if last and group_distance > 0 and item.cx - last.members[#last.members].cx < W - tol_border then
+						last.members[#last.members + 1] = item
+					else
+						bruns[#bruns + 1] = {members = {item}, attached = {}}
+					end
+				end
+			end
+			local function badge_right(b)
+				return b.members[1].cx + layout_size / 2 + (#b.members > 1 and badge_w or 0)
+			end
+
+			-- lb / rb: border runs left / right of the stretch (or nil)
+			local function solve(items, lb, rb)
 				local n = #items
-				local best = {[0] = {cost = 0, right = left_edge}}
+				local left_edge = lb and badge_right(lb) or -math.huge
+				local right_edge = rb and (rb.members[1].cx - layout_size / 2) or math.huge
+				local best = {[0] = {cost = 0, right = left_edge, border = true}}
+				local function offer(j, cand) if not best[j] or cand.cost < best[j].cost then best[j] = cand end end
+				if lb then
+					local bx = lb.members[1].cx
+					for k = 1, n do
+						if items[k].cx - bx > reach then break end
+						offer(k, {cost = ATTACH + k * 0.1, right = bx + layout_size / 2 + badge_w, attach = true, border = true})
+					end
+				end
 				for j = 1, n do
 					for i = j, 1, -1 do
 						local span = items[j].cx - items[i].cx
 						if i < j and span > max_span then break end
 						local p = best[i - 1]
 						if p then
-							local w = i == j and W or run_w
+							local w = i == j and W or digit_d
 							local x = (items[i].cx + items[j].cx) / 2
 							if i < j then
 								-- a run's number (not a time mark: its ticks are) may stand anywhere within its
@@ -475,90 +502,140 @@ function Timeline:render()
 								if j == n then hi = math.min(hi, right_edge - w / 2) end
 								x = lo <= hi and math.max(lo, math.min(hi, x)) or (lo + hi) / 2
 							end
-							local cost = p.cost + math.max(0, p.right - (x - w / 2) - (i == 1 and tol_border or tol)) * 5
+							local cost = p.cost + math.max(0, p.right - (x - w / 2) - (p.border and tol_border or tol)) * 5
 							if i < j then cost = cost + 10 + span / W end
-							-- cutting between two tags whose pictograms would really overlap costs up to 25 (tight
-							-- clusters stay together; tags with room for their pictograms are cut for free)
+							-- cutting between two tags whose pictograms would really overlap costs up to 25
 							if i > 1 then cost = cost + math.max(0, W - tol - (items[i].cx - items[i - 1].cx)) / W * 25 end
-							if j == n then cost = cost + math.max(0, x + w / 2 - right_edge - tol_border) * 5 end
-							if not best[j] or cost < best[j].cost then best[j] = {cost = cost, right = x + w / 2, i = i, x = x} end
+							offer(j, {cost = cost, right = x + w / 2, i = i, x = x})
 						end
 					end
 				end
-				local runs, j = {}, n
+				-- end: the last mark against the right border, or the last tags hang on its badge
+				local final, fj = math.huge, n
+				for j = 0, n do
+					local bj = best[j]
+					if bj then
+						local c = bj.cost + math.max(0, bj.right - right_edge - tol_border) * 5
+						local ok = true
+						if j < n then
+							ok = rb ~= nil and rb.members[1].cx - items[j + 1].cx <= reach
+							c = c + ATTACH + (n - j) * 0.1
+						end
+						if ok and c < final then final, fj = c, j end
+					end
+				end
+				local runs = {}
+				for k = fj + 1, n do rb.attached[#rb.attached + 1] = items[k] end
+				local j = fj
 				while j > 0 do
-					local i, run = best[j].i, {}
-					for k = i, j do run[#run + 1] = items[k] end
-					if i < j then run.x_pref = best[j].x end
-					table.insert(runs, 1, run)
-					j = i - 1
+					local bj = best[j]
+					if bj.attach then
+						for k = 1, j do lb.attached[#lb.attached + 1] = items[k] end
+						j = 0
+					else
+						local run = {}
+						for k = bj.i, j do run[#run + 1] = items[k] end
+						if bj.i < j then run.x_pref = bj.x end
+						table.insert(runs, 1, run)
+						j = bj.i - 1
+					end
 				end
 				return runs
 			end
-			local border_x = {}
-			for i, t in ipairs(borders) do border_x[i] = tag_x(t) end
+
 			for _, group in ipairs(group_order) do
 				local items = by_group[group]
 				table.sort(items, function(p, q) return p.cx < q.cx end)
-				local rank = wsq_tags.priority(group)
-				local run_w = (has_priority and rank == 1) and mini_w or digit_d
-				if group_distance <= 0 then
-					for _, item in ipairs(items) do clusters[#clusters + 1] = finish({item}, group) end
-				else
-					-- stretches between borders (the most important group has none)
-					local bordered = has_priority and rank ~= 1 and #borders > 0
-					local stretch, bi = {}, 1
-					local function flush()
-						if #stretch == 0 then return end
-						local left_edge = bordered and bi > 1 and (border_x[bi - 1] + layout_size / 2) or -math.huge
-						local right_edge = bordered and bi <= #borders and (border_x[bi] - layout_size / 2) or math.huge
-						for _, run in ipairs(solve(stretch, left_edge, right_edge, run_w)) do
-							clusters[#clusters + 1] = finish(run, group)
+				if not (has_priority and wsq_tags.priority(group) == 1) then
+					if group_distance <= 0 then
+						for _, item in ipairs(items) do clusters[#clusters + 1] = finish({item}, group) end
+					else
+						local stretch, bi = {}, 1
+						local function flush()
+							if #stretch == 0 then return end
+							for _, run in ipairs(solve(stretch, bruns[bi - 1], bruns[bi])) do
+								clusters[#clusters + 1] = finish(run, group)
+							end
+							stretch = {}
 						end
-						stretch = {}
-					end
-					for _, item in ipairs(items) do
-						if bordered then
-							while bi <= #borders and borders[bi] < item.tag.time do
+						for _, item in ipairs(items) do
+							while bruns[bi] and bruns[bi].members[#bruns[bi].members].tag.time < item.tag.time do
 								flush()
 								bi = bi + 1
 							end
+							local b = bruns[bi]
+							if b and item.tag.time >= b.members[1].tag.time then
+								b.attached[#b.attached + 1] = item -- between the border run's own tags
+							else
+								stretch[#stretch + 1] = item
+							end
 						end
-						stretch[#stretch + 1] = item
+						flush()
 					end
-					flush()
 				end
+			end
+			-- a border pictogram whose "+N" badge would run into the next border pictogram takes that
+			-- one (and everything between them) into its badge
+			local joined = true
+			while joined do
+				joined = false
+				for i = 1, #bruns - 1 do
+					local A, B = bruns[i], bruns[i + 1]
+					local badge = (#A.members + #A.attached) > 1 and badge_w or 0
+					if B.members[1].cx - layout_size / 2 < A.members[1].cx + layout_size / 2 + badge - tol_border then
+						for _, item in ipairs(B.members) do A.members[#A.members + 1] = item end
+						for _, item in ipairs(B.attached) do A.attached[#A.attached + 1] = item end
+						table.remove(bruns, i + 1)
+						joined = true
+						break
+					end
+				end
+			end
+			local kept = {}
+			for _, c in ipairs(clusters) do
+				local into
+				for _, b in ipairs(bruns) do
+					if c[1].tag.time >= b.members[1].tag.time and c[1].tag.time <= b.members[#b.members].tag.time then
+						into = b
+						break
+					end
+				end
+				if into then
+					for _, item in ipairs(c) do into.attached[#into.attached + 1] = item end
+				else
+					kept[#kept + 1] = c
+				end
+			end
+			clusters = kept
+			for _, b in ipairs(bruns) do
+				local c = {}
+				for _, item in ipairs(b.members) do c[#c + 1] = item end
+				for _, item in ipairs(b.attached) do c[#c + 1] = item end
+				table.sort(c, function(p, q) return p.cx < q.cx end)
+				c.lead, c.kind, c.group, c.rank = b.members[1], 'border', b.members[1].group, 1
+				c.x = b.members[1].cx
+				c.w = layout_size
+				c.place_w = layout_size + (#c > 1 and badge_w * 2 or 0)
+				clusters[#clusters + 1] = c
 			end
 
-			-- Nothing is moved aside. A single tag: full pictogram exactly at its time. A run of the
-			-- most important group (first in "! priorytet" in wsq-tags.conf): one smaller pictogram in the middle of its span. A run of any other group:
-			-- only the number of its tags in a white circle in the middle of the bar. Runs mark the
-			-- real places of their tags with ticks on the top and bottom edges of the bar.
-			for _, c in ipairs(clusters) do
-				if #c == 1 then
-					c.kind = 'icon'
-				elseif has_priority and c.rank == 1 then
-					c.kind = 'mini'
-				else
-					c.kind = 'digit'
-				end
-			end
+			-- Nothing is moved aside: single tags and border pictograms stand exactly at their time,
+			-- runs show the number of their tags in a white circle, ticks on the top and bottom edges
+			-- mark the real places of a run's (or a badge's) tags.
 			local order = {}
 			for i, c in ipairs(clusters) do order[i] = c end
+			local function kind_order(c) return c.kind == 'border' and 0 or c.kind == 'icon' and 1 or 2 end
 			table.sort(order, function(p, q)
-				if (#p == 1) ~= (#q == 1) then return #p == 1 end
+				if kind_order(p) ~= kind_order(q) then return kind_order(p) < kind_order(q) end
 				if p.rank ~= q.rank then return p.rank < q.rank end
 				return p[1].cx < q[1].cx
 			end)
-			-- pictograms: singles first (they never move), then smaller ones; a pictogram that would
-			-- cover one already placed shows its number instead
+			-- a single pictogram that would cover one of another group (not laid out together) shows "1"
 			local placed = {}
-			local same_factor = math.min(1, wsq_tags.style.group_distance or 1)
 			for _, c in ipairs(order) do
 				if c.kind ~= 'digit' then
 					for _, p in ipairs(placed) do
-						-- marks of one group and the borders were already laid out by the stretch solver
-						local solved = p.group == c.group or (has_priority and (p.rank == 1 or c.rank == 1))
+						local solved = p.group == c.group or p.kind == 'border' or c.kind == 'border'
 						if not solved and math.abs(p.x - c.x) < (p.w + c.w) / 2 - 0.5 then
 							c.kind = 'digit'
 							break
@@ -567,18 +644,19 @@ function Timeline:render()
 					if c.kind ~= 'digit' then placed[#placed + 1] = c end
 				end
 			end
-			-- numbers: in the middle of their span, or right next to a pictogram they would cover
+			-- numbers: where the solver put them, or right next to a pictogram they would cover
 			local digit_r = math.max(round(7 * state.scale), round(icon_size * 0.26))
 			local digit_y = round(fay + foreground_size / 2)
 			for _, c in ipairs(order) do
 				if c.kind == 'digit' then
 					local x = c.x
 					for _, p in ipairs(placed) do
-						local reach = p.w / 2 + digit_r + round(2 * state.scale)
-						if math.abs(p.x - x) < reach then
-							x = (x >= p.x and p.x + reach or p.x - reach)
-							if x + digit_r > bbx then x = p.x - reach end
-							if x - digit_r < bax then x = p.x + reach end
+						local pw = p.place_w or p.w
+						local reach_p = pw / 2 + digit_r + round(2 * state.scale)
+						if math.abs(p.x - x) < reach_p and not (p.kind == 'border' and p.group ~= c.group and x > p.x) then
+							x = (x >= p.x and p.x + reach_p or p.x - reach_p)
+							if x + digit_r > bbx then x = p.x - reach_p end
+							if x - digit_r < bax then x = p.x + reach_p end
 						end
 					end
 					c.dx = x
@@ -589,101 +667,118 @@ function Timeline:render()
 			local tick_h = round(3 * state.scale)
 			local fan_open_key = self.wsq_fan_key
 			self.wsq_fan_key = nil
-			for _, cluster in ipairs(clusters) do
-				local first = cluster[1]
-				local cx, tag = round(cluster.x), first.tag
-				local box
-				if #cluster > 1 or cluster.kind == 'digit' then
-					for i = 1, #cluster do
+			local function ticks(cluster, skip)
+				for i = 1, #cluster do
+					if cluster[i] ~= skip then
 						local mx = round(cluster[i].cx) - 0.5
 						ass:rect(mx, fay, mx + tick_w, fay + tick_h, {color = 'ffffff', opacity = text_opacity})
 						ass:rect(mx, fby - tick_h, mx + tick_w, fby, {color = 'ffffff', opacity = text_opacity})
 					end
 				end
-				if cluster.kind == 'digit' then
+			end
+			-- full pictogram of one tag at its exact place; lower half seeks to it exactly
+			local function single(tag, cx)
+				local y = round(fay + (foreground_size - icon_size) / 2)
+				local box = {ax = round(cx - icon_size / 2), ay = y, bx = round(cx - icon_size / 2) + icon_size, by = y + icon_size, tag = tag}
+				local icon = wsq_tags.icon(tag)
+				if icon then
+					spec[#spec + 1] = string.format('%d,%d,%d,%d,%.3f,%s', box.ax, box.ay, icon_size, icon_size, text_opacity, icon)
+					local lx = cx - 0.5
+					if box.ay > fay then ass:rect(lx, fay, lx + tick_w, box.ay, {color = 'ffffff', opacity = text_opacity}) end
+					if box.by < fby then ass:rect(lx, box.by, lx + tick_w, fby, {color = 'ffffff', opacity = text_opacity}) end
+				else
+					ass:rect(cx - 1, fay + 2, cx + 1, fby - 2, {color = fg, opacity = text_opacity * 0.8})
+				end
+				tag_boxes[#tag_boxes + 1] = box
+				local lower = {ax = box.ax, ay = round((box.ay + box.by) / 2), bx = box.bx, by = fby}
+				if visibility > 0 then
+					cursor:zone('primary_down', lower, function() mp.commandv('seek', tag.time, 'absolute+exact') end)
+				end
+				local in_box = cursor.x >= box.ax and cursor.x <= box.bx and cursor.y >= box.ay and cursor.y <= box.by
+				local in_lower = cursor.x >= lower.ax and cursor.x <= lower.bx and cursor.y >= lower.ay and cursor.y <= lower.by
+				if in_box or in_lower then
+					hovered_tag = tag
+					hovered_tag_snap = cursor.y >= lower.ay
+					hovered_tag_x = cx
+					self.is_hovered = true
+				end
+			end
+			-- lens just above the bar, opened by hovering the run's number or a "+N" badge:
+			-- a magnified slice of the timeline with the tags' pictograms at their real places
+			local function lens(cluster, box, anchor_x)
+				local first = cluster[1]
+				local hovered_box = cursor.x >= box.ax and cursor.x <= box.bx and cursor.y >= box.ay and cursor.y <= box.by
+				local key = string.format('%.3f|%s', first.tag.time, cluster.group)
+				local fan_icon = math.max(icon_size, round(28 * state.scale))
+				local pad = round(4 * state.scale)
+				local n = #cluster
+				local span_px = cluster[n].cx - first.cx
+				local min_gap = math.huge
+				for i = 2, n do min_gap = math.min(min_gap, cluster[i].cx - cluster[i - 1].cx) end
+				local m = 1
+				if n > 1 then m = math.max(1, (fan_icon + pad) / math.max(min_gap, 0.5)) end
+				local label_size = math.max(8, round(self.font_size * 0.65))
+				local label_w = round(label_size * 0.55 * (state.duration >= 3600 and 7 or 5))
+				local margin = math.max(round(fan_icon / 2 + pad * 2), label_w + pad * 2)
+				local max_w = (bbx - bax) - pad * 2
+				if span_px * m + margin * 2 > max_w then m = math.max(0.1, (max_w - margin * 2) / math.max(span_px, 1)) end
+				local lens_w = round(span_px * m + margin * 2)
+				local lens_h = fan_icon + pad * 3 + label_size
+				local lens_ax = clamp(bax, round(anchor_x - lens_w / 2), bbx - lens_w)
+				local lens_by = fay - self.top_border - round(4 * state.scale)
+				local lens_ay = lens_by - lens_h
+				local px_per_sec = (time_width + line_width) / state.duration
+				local side = margin / m / px_per_sec
+				local items = {}
+				for i, item in ipairs(cluster) do
+					items[i] = {tag = item.tag, cx = item.cx, lx = margin + (item.cx - first.cx) * m}
+				end
+				local lift = round(self.font_size * 2.5)
+				local in_fan = cursor.x >= lens_ax - 4 and cursor.x <= lens_ax + lens_w + 4
+					and cursor.y >= lens_ay - lift and cursor.y <= lens_by + 4
+				local in_path = cursor.x >= box.ax and cursor.x <= box.bx and cursor.y >= lens_ay - lift and cursor.y <= box.by
+				if hovered_box or (fan_open_key == key and (in_fan or in_path)) then
+					self.wsq_fan_key = key
+					self.is_hovered = true
+					wsq_fan = {
+						cluster = items, icon = fan_icon, pad = pad, label_size = label_size,
+						ax = lens_ax, ay = lens_ay, bx = lens_ax + lens_w, by = lens_by,
+						t0 = math.max(0, first.tag.time - side), t1 = math.min(state.duration, cluster[n].tag.time + side),
+					}
+				end
+			end
+
+			for _, cluster in ipairs(clusters) do
+				if cluster.kind == 'border' then
+					local lead = cluster.lead
+					ticks(cluster, lead)
+					single(lead.tag, round(lead.cx))
+					if #cluster > 1 then
+						-- "+N" badge right next to the border pictogram
+						local text = '+' .. (#cluster - 1)
+						local bh = digit_r * 2
+						local bw = math.max(bh, round(text_width(text, {size = round(digit_r * 1.2), bold = true}) + digit_r))
+						local bax_ = round(lead.cx + icon_size / 2 + round(1 * state.scale))
+						local box = {ax = bax_, ay = digit_y - digit_r, bx = bax_ + bw, by = digit_y + digit_r, tag = lead.tag}
+						ass:rect(box.ax, box.ay, box.bx, box.by, {color = 'ffffff', opacity = text_opacity, radius = digit_r})
+						ass:txt((box.ax + box.bx) / 2, digit_y, 5, text, {
+							size = round(digit_r * 1.2), color = '000000', bold = true, opacity = text_opacity,
+						})
+						tag_boxes[#tag_boxes + 1] = box
+						lens(cluster, box, (box.ax + box.bx) / 2)
+					end
+				elseif cluster.kind == 'digit' then
+					ticks(cluster)
 					local dx = round(cluster.dx)
-					box = {ax = dx - digit_r, ay = digit_y - digit_r, bx = dx + digit_r, by = digit_y + digit_r, tag = tag}
+					local box = {ax = dx - digit_r, ay = digit_y - digit_r, bx = dx + digit_r, by = digit_y + digit_r, tag = cluster[1].tag}
 					ass:circle(dx, digit_y, digit_r, {color = 'ffffff', opacity = text_opacity})
 					ass:txt(dx, digit_y, 5, tostring(#cluster), {
 						size = round(digit_r * 1.35), color = '000000', bold = true, opacity = text_opacity,
 					})
+					tag_boxes[#tag_boxes + 1] = box
+					lens(cluster, box, dx)
 				else
-					local size = cluster.kind == 'icon' and icon_size or mini_size
-					local y = round(fay + (foreground_size - size) / 2)
-					box = {ax = round(cx - size / 2), ay = y, bx = round(cx - size / 2) + size, by = y + size, tag = tag}
-					local icon = wsq_tags.icon(tag)
-					if icon then
-						spec[#spec + 1] = string.format('%d,%d,%d,%d,%.3f,%s', box.ax, box.ay, size, size, text_opacity, icon)
-						if cluster.kind == 'icon' then
-							local lx = cx - 0.5
-							if box.ay > fay then
-								ass:rect(lx, fay, lx + tick_w, box.ay, {color = 'ffffff', opacity = text_opacity})
-							end
-							if box.by < fby then
-								ass:rect(lx, box.by, lx + tick_w, fby, {color = 'ffffff', opacity = text_opacity})
-							end
-						end
-					else
-						ass:rect(cx - 1, fay + 2, cx + 1, fby - 2, {color = fg, opacity = text_opacity * 0.8})
-					end
-				end
-				tag_boxes[#tag_boxes + 1] = box
-				local hovered_box = cursor.x >= box.ax and cursor.x <= box.bx and cursor.y >= box.ay and cursor.y <= box.by
-
-				if #cluster == 1 and cluster.kind == 'icon' then
-					-- lower half of the pictogram (down to the bar's edge) seeks to the tag exactly,
-					-- the upper half acts as the bar (seeks where the cursor is)
-					local lower = {ax = box.ax, ay = round((box.ay + box.by) / 2), bx = box.bx, by = fby}
-					if visibility > 0 then
-						cursor:zone('primary_down', lower, function() mp.commandv('seek', tag.time, 'absolute+exact') end)
-					end
-					if hovered_box or (cursor.x >= lower.ax and cursor.x <= lower.bx and cursor.y >= lower.ay and cursor.y <= lower.by) then
-						hovered_tag = tag
-						hovered_tag_snap = cursor.y >= lower.ay
-						hovered_tag_x = cx
-						self.is_hovered = true
-					end
-				else
-					-- lens just above the bar, opened by hovering the run's pictogram or number:
-					-- a magnified slice of the timeline with the run's pictograms at their real places
-					local key = string.format('%.3f|%s', tag.time, cluster.group)
-					local fan_icon = math.max(icon_size, round(28 * state.scale))
-					local pad = round(4 * state.scale)
-					local n = #cluster
-					local span_px = cluster[n].cx - first.cx
-					local min_gap = math.huge
-					for i = 2, n do min_gap = math.min(min_gap, cluster[i].cx - cluster[i - 1].cx) end
-					local m = 1
-					if n > 1 then m = math.max(1, (fan_icon + pad) / math.max(min_gap, 0.5)) end
-					local label_size = math.max(8, round(self.font_size * 0.65))
-					local label_w = round(label_size * 0.55 * (state.duration >= 3600 and 7 or 5))
-					local margin = math.max(round(fan_icon / 2 + pad * 2), label_w + pad * 2)
-					local max_w = (bbx - bax) - pad * 2
-					if span_px * m + margin * 2 > max_w then m = math.max(0.1, (max_w - margin * 2) / math.max(span_px, 1)) end
-					local lens_w = round(span_px * m + margin * 2)
-					local lens_h = fan_icon + pad * 3 + label_size
-					local lens_ax = clamp(bax, round(cluster.x - lens_w / 2), bbx - lens_w)
-					local lens_by = fay - self.top_border - round(4 * state.scale)
-					local lens_ay = lens_by - lens_h
-					local px_per_sec = (time_width + line_width) / state.duration
-					local side = margin / m / px_per_sec
-					local items = {}
-					for i, item in ipairs(cluster) do
-						items[i] = {tag = item.tag, cx = item.cx, lx = margin + (item.cx - first.cx) * m}
-					end
-					local lift = round(self.font_size * 2.5)
-					local in_fan = cursor.x >= lens_ax - 4 and cursor.x <= lens_ax + lens_w + 4
-						and cursor.y >= lens_ay - lift and cursor.y <= lens_by + 4
-					local in_path = cursor.x >= box.ax and cursor.x <= box.bx and cursor.y >= lens_ay - lift and cursor.y <= box.by
-					if hovered_box or (fan_open_key == key and (in_fan or in_path)) then
-						self.wsq_fan_key = key
-						self.is_hovered = true
-						wsq_fan = {
-							cluster = items, icon = fan_icon, pad = pad, label_size = label_size,
-							ax = lens_ax, ay = lens_ay, bx = lens_ax + lens_w, by = lens_by,
-							t0 = math.max(0, first.tag.time - side), t1 = math.min(state.duration, cluster[n].tag.time + side),
-						}
-					end
+					single(cluster[1].tag, round(cluster.x))
 				end
 			end
 			wsq_tags.set_overlay(table.concat(spec, '|'))
