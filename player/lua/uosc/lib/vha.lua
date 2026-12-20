@@ -56,6 +56,19 @@ function V.code_of(name)
 	end
 end
 
+--[[ Code of the video that is playing. The MKV's own title (metadata) wins over the file name when both
+have a code and they differ: the title and the cover shown come from the file itself, while a file name can
+be a leftover (e.g. a file named BBI-099 that holds MEYD-719). Returns code, from_title, file_code. ]]
+function V.current_code(path)
+	local file_code = V.code_of((path or ''):match('[^/\\]+$') or path or '')
+	local title = mp.get_property_native('metadata/by-key/title') or mp.get_property_native('metadata/by-key/TITLE')
+	local title_code = title and V.code_of(title)
+	if title_code and (not file_code or title_code ~= file_code) then
+		return title_code, true, file_code
+	end
+	return file_code, false, file_code
+end
+
 local function padded(code)
 	if not code then return nil end
 	local p, n = code:match('^(%u+)%-(%d+)$')
@@ -165,9 +178,14 @@ function V.lookup(path)
 	if not dir or not path then return {} end
 	local index = load_hub(dir)
 	if not index then return {} end
-	local file_name = path:match('[^/\\]+$') or path
-	local code = V.code_of(file_name)
-	local img = index.by_path[norm_path(path)] or (code and index.by_code[padded(code)])
+	local code, from_title = V.current_code(path)
+	local img
+	if from_title then
+		-- the file name says another film: its VHA tags (by path) would be that film's cast
+		img = index.by_code[padded(code)]
+	else
+		img = index.by_path[norm_path(path)] or (code and index.by_code[padded(code)])
+	end
 	if not img then return {} end
 	local persons, nodes = person_set(dir)
 	local people = read_json(join_path(dir, join_path('wsq-online', 'people.json'))) or {}
@@ -176,9 +194,11 @@ function V.lookup(path)
 	local meta = code and (r18[code] or r18[padded(code)])
 	local release = meta and not meta.none and meta.release or ''
 	local cast = {}
+	local seen_name, seen_photo = {}, {}
 	for _, tag in ipairs(effective_tags(img, index.folder_tags, nodes)) do
 		local person = people[tag]
-		if persons[tag] or (person and next(persons) == nil) then
+		if (persons[tag] or (person and next(persons) == nil)) and not seen_name[tag:lower()] then
+			seen_name[tag:lower()] = true
 			local manual = person and person.manual or {}
 			local profile = person and person.profile or {}
 			local birth = manual.birth or profile.birth
@@ -200,7 +220,12 @@ function V.lookup(path)
 			else
 				photo = nil
 			end
-			cast[#cast + 1] = {name = tag, photo = photo, age = age, approx = approx, birth = birth, release = rel}
+			-- one person tagged twice (alias, other spelling, folder tag) has the same photo: show her once
+			local key = photo and norm_path(photo)
+			if not (key and seen_photo[key]) then
+				if key then seen_photo[key] = true end
+				cast[#cast + 1] = {name = tag, photo = photo, age = age, approx = approx, birth = birth, release = rel}
+			end
 		end
 	end
 	return cast
@@ -252,12 +277,17 @@ end
 
 local function cast_from_cache(entry)
 	local cast = {}
+	local seen = {}
 	for _, person in ipairs(entry.cast or {}) do
-		local age, approx = age_at(person.birth, entry.release)
-		cast[#cast + 1] = {
-			name = person.name, photo = file_exists(person.photo) and person.photo or nil,
-			age = age, approx = approx, birth = person.birth, release = entry.release, online = true,
-		}
+		local key = tostring(person.id or person.name or '')
+		if not seen[key] then
+			seen[key] = true
+			local age, approx = age_at(person.birth, entry.release)
+			cast[#cast + 1] = {
+				name = person.name, photo = file_exists(person.photo) and person.photo or nil,
+				age = age, approx = approx, birth = person.birth, release = entry.release, online = true,
+			}
+		end
 	end
 	return cast
 end
@@ -385,7 +415,14 @@ function V.open_menu()
 		if person.birth and person.birth ~= '' then hint[#hint + 1] = 'ur. ' .. person.birth end
 		items[#items + 1] = {title = person.name, hint = table.concat(hint, ' · '), value = 'ignore'}
 	end
-	local code = V.cast_path and V.code_of(V.cast_path:match('[^/\\]+$') or '')
+	local code, from_title, file_code = nil, false, nil
+	if V.cast_path then code, from_title, file_code = V.current_code(V.cast_path) end
+	if code and from_title and file_code then
+		if #items > 0 then items[#items].separator = true end
+		items[#items + 1] = {
+			title = 'Kod z tytułu MKV: ' .. code, hint = 'nazwa pliku: ' .. file_code, value = 'ignore', muted = true,
+		}
+	end
 	if code then
 		if #items > 0 then items[#items].separator = true end
 		items[#items + 1] = {
@@ -413,7 +450,7 @@ function V.update()
 		V.cast_path = path
 		-- Not in VHA (or no actress tags there): R18.dev, cached
 		if #V.cast == 0 and options.cast_online then
-			local code = V.code_of(path:match('[^/\\]+$') or path)
+			local code = V.current_code(path)
 			if code then V.fetch_online(code, path) end
 		end
 	end
@@ -427,7 +464,7 @@ mp.register_event('end-file', function()
 end)
 mp.register_script_message('wsq-cast-refresh', function()
 	local path = V.cast_path
-	local code = path and V.code_of(path:match('[^/\\]+$') or '')
+	local code = path and V.current_code(path)
 	if code then V.fetch_online(code, path, true) end
 end)
 mp.add_key_binding(nil, 'wsq-cast', function() V.open_menu() end)
