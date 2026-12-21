@@ -253,12 +253,23 @@ function V.lookup(path)
 			-- one person tagged twice (alias, other romanization such as Goto/Gotou, same R18 id, kanji or photo):
 			-- show her once
 			local keys = person_keys(tag, nodes[tag], person, photo)
-			local dup = false
-			for _, k in ipairs(keys) do if seen[k] then dup = true break end end
-			for _, k in ipairs(keys) do seen[k] = true end
-			if not dup then
-				cast[#cast + 1] = {name = tag, photo = photo, age = age, approx = approx, birth = birth, release = rel}
+			local own = photo ~= nil and manual.photo ~= nil and manual.photo ~= ''
+			local entry
+			for _, k in ipairs(keys) do if seen[k] then entry = seen[k] break end end
+			if entry then
+				-- the same person again: keep one portrait, but take the better data of the two
+				-- (the user's own photo first, then any photo; a birth date when the first had none)
+				if photo and (not entry.photo or (own and not entry.own)) then
+					entry.photo, entry.own = photo, own
+				end
+				if not entry.birth and birth then
+					entry.birth, entry.age, entry.approx, entry.release = birth, age, approx, rel
+				end
+			else
+				entry = {name = tag, photo = photo, own = own, age = age, approx = approx, birth = birth, release = rel}
+				cast[#cast + 1] = entry
 			end
+			for _, k in ipairs(keys) do seen[k] = entry end
 		end
 	end
 	return cast
