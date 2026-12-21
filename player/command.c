@@ -76,6 +76,7 @@
 #include "screenshot.h"
 #include "video/image_loader.h"
 #include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
 #include <limits.h>
 #include "misc/dispatch.h"
 #include "misc/language.h"
@@ -5676,15 +5677,125 @@ static struct mp_image *wsq_scale_bgra(struct mp_image *src, int dw, int dh)
     return dst;
 }
 
-// Decode PNG, JPEG or WebP (by content) into BGRA.
+// Any other picture (AVIF, GIF, BMP, TIFF, JPEG XL, ... and anything the codec route could not read):
+// let libavformat probe the bytes from memory and decode the first video frame.
+struct wsq_membuf { const uint8_t *data; size_t len, pos; };
+
+static int wsq_membuf_read(void *opaque, uint8_t *buf, int size)
+{
+    struct wsq_membuf *m = opaque;
+    size_t left = m->len - m->pos;
+    if (!left)
+        return AVERROR_EOF;
+    size_t n = MPMIN((size_t)size, left);
+    memcpy(buf, m->data + m->pos, n);
+    m->pos += n;
+    return (int)n;
+}
+
+static int64_t wsq_membuf_seek(void *opaque, int64_t offset, int whence)
+{
+    struct wsq_membuf *m = opaque;
+    if (whence == AVSEEK_SIZE)
+        return m->len;
+    int64_t base = whence == SEEK_CUR ? (int64_t)m->pos : whence == SEEK_END ? (int64_t)m->len : 0;
+    int64_t np = base + offset;
+    if (np < 0 || np > (int64_t)m->len)
+        return -1;
+    m->pos = np;
+    return np;
+}
+
+static struct mp_image *wsq_decode_probe(void *data, size_t len)
+{
+    struct wsq_membuf mb = { data, len, 0 };
+    struct mp_image *res = NULL;
+    AVFormatContext *fmt = avformat_alloc_context();
+    unsigned char *iobuf = av_malloc(32768);
+    AVIOContext *io = iobuf ? avio_alloc_context(iobuf, 32768, 0, &mb, wsq_membuf_read, NULL, wsq_membuf_seek) : NULL;
+    AVCodecContext *avctx = NULL;
+    AVPacket *pkt = NULL;
+    AVFrame *frame = NULL;
+    if (!fmt || !io) {
+        av_free(iobuf);
+        goto done;
+    }
+    fmt->pb = io;
+    fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
+    if (avformat_open_input(&fmt, NULL, NULL, NULL) < 0) {
+        fmt = NULL;   // freed by avformat_open_input
+        goto done;
+    }
+    avformat_find_stream_info(fmt, NULL);
+    int si = av_find_best_stream(fmt, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
+    if (si < 0)
+        goto done;
+    const AVCodec *codec = avcodec_find_decoder(fmt->streams[si]->codecpar->codec_id);
+    if (!codec || !(avctx = avcodec_alloc_context3(codec)) ||
+        avcodec_parameters_to_context(avctx, fmt->streams[si]->codecpar) < 0 ||
+        avcodec_open2(avctx, codec, NULL) < 0)
+        goto done;
+    pkt = av_packet_alloc();
+    frame = av_frame_alloc();
+    if (!pkt || !frame)
+        goto done;
+    bool got = false;
+    for (int tries = 0; !got && tries < 64; tries++) {
+        int r = av_read_frame(fmt, pkt);
+        if (r < 0) {
+            avcodec_send_packet(avctx, NULL);
+        } else if (pkt->stream_index != si) {
+            av_packet_unref(pkt);
+            continue;
+        } else {
+            avcodec_send_packet(avctx, pkt);
+            av_packet_unref(pkt);
+        }
+        got = avcodec_receive_frame(avctx, frame) >= 0;
+        if (r < 0)
+            break;
+    }
+    if (got) {
+        struct mp_image *img = mp_image_from_av_frame(frame);
+        if (img)
+            res = convert_image(img, IMGFMT_BGRA, NULL, mp_null_log);
+        talloc_free(img);
+    }
+done:
+    av_frame_free(&frame);
+    av_packet_free(&pkt);
+    avcodec_free_context(&avctx);
+    if (fmt)
+        avformat_close_input(&fmt);
+    if (io) {
+        av_freep(&io->buffer);
+        avio_context_free(&io);
+    }
+    return res;
+}
+
+static struct mp_image *wsq_decode_image_direct(void *data, size_t len);
+
+// Decode a picture into BGRA: PNG / JPEG / WebP directly, anything else (or a failure) through libavformat.
 static struct mp_image *wsq_decode_image(void *data, size_t len)
 {
+    struct mp_image *r = wsq_decode_image_direct(data, len);
+    return r ? r : wsq_decode_probe(data, len);
+}
+
+// Decode PNG, JPEG or WebP (by content) into BGRA.
+static struct mp_image *wsq_decode_image_direct(void *data, size_t len)
+{
     const uint8_t *b = data;
-    enum AVCodecID id = AV_CODEC_ID_PNG;
+    enum AVCodecID id = AV_CODEC_ID_NONE;
     if (len > 3 && b[0] == 0xFF && b[1] == 0xD8)
         id = AV_CODEC_ID_MJPEG;
     else if (len > 12 && memcmp(b, "RIFF", 4) == 0 && memcmp(b + 8, "WEBP", 4) == 0)
         id = AV_CODEC_ID_WEBP;
+    else if (len > 8 && memcmp(b, "\x89PNG", 4) == 0)
+        id = AV_CODEC_ID_PNG;
+    if (id == AV_CODEC_ID_NONE)
+        return NULL;
     if (id == AV_CODEC_ID_PNG)
         return load_image_png_buf(data, len, IMGFMT_BGRA);
     const AVCodec *codec = avcodec_find_decoder(id);
