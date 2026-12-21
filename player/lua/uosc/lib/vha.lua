@@ -127,6 +127,37 @@ local function person_set(dir)
 	return persons, nodes
 end
 
+-- name key that ignores romanization differences: Goto / Gotou / Gotoh / Gotō, order of given name and surname, case
+local function name_key(name)
+	if type(name) ~= 'string' or name == '' then return nil end
+	local words = {}
+	for w in name:lower():gsub('ō', 'o'):gsub('ū', 'u'):gmatch('[%w]+') do
+		w = w:gsub('ou', 'o'):gsub('oo', 'o'):gsub('uu', 'u'):gsub('oh$', 'o')
+		words[#words + 1] = w
+	end
+	if #words == 0 then return nil end
+	table.sort(words)
+	return table.concat(words, ' ')
+end
+
+-- every key under which a person tag can turn up a second time
+local function person_keys(tag, node, person, photo)
+	local keys = {}
+	local function add(k) if k then keys[#keys + 1] = k end end
+	add(name_key(tag) and 'n:' .. name_key(tag))
+	local profile = person and person.profile or {}
+	for _, list in ipairs({node and node.aliases, profile.aliases}) do
+		if type(list) == 'table' then
+			for _, a in ipairs(list) do add(name_key(a) and 'n:' .. name_key(a)) end
+		end
+	end
+	if profile.r18Id and profile.r18Id ~= 0 and profile.r18Id ~= '' then add('r18:' .. tostring(profile.r18Id)) end
+	if type(profile.kanji) == 'string' and profile.kanji ~= '' then add('k:' .. profile.kanji) end
+	if type(profile.photoUrl) == 'string' and profile.photoUrl ~= '' then add('u:' .. profile.photoUrl) end
+	if photo then add('p:' .. norm_path(photo)) end
+	return keys
+end
+
 local function effective_tags(img, folder_tags, nodes)
 	local list, seen = {}, {}
 	for _, tag in ipairs(img.tags or {}) do
@@ -194,11 +225,10 @@ function V.lookup(path)
 	local meta = code and (r18[code] or r18[padded(code)])
 	local release = meta and not meta.none and meta.release or ''
 	local cast = {}
-	local seen_name, seen_photo = {}, {}
+	local seen = {}
 	for _, tag in ipairs(effective_tags(img, index.folder_tags, nodes)) do
 		local person = people[tag]
-		if (persons[tag] or (person and next(persons) == nil)) and not seen_name[tag:lower()] then
-			seen_name[tag:lower()] = true
+		if persons[tag] or (person and next(persons) == nil) then
 			local manual = person and person.manual or {}
 			local profile = person and person.profile or {}
 			local birth = manual.birth or profile.birth
@@ -220,10 +250,13 @@ function V.lookup(path)
 			else
 				photo = nil
 			end
-			-- one person tagged twice (alias, other spelling, folder tag) has the same photo: show her once
-			local key = photo and norm_path(photo)
-			if not (key and seen_photo[key]) then
-				if key then seen_photo[key] = true end
+			-- one person tagged twice (alias, other romanization such as Goto/Gotou, same R18 id, kanji or photo):
+			-- show her once
+			local keys = person_keys(tag, nodes[tag], person, photo)
+			local dup = false
+			for _, k in ipairs(keys) do if seen[k] then dup = true break end end
+			for _, k in ipairs(keys) do seen[k] = true end
+			if not dup then
 				cast[#cast + 1] = {name = tag, photo = photo, age = age, approx = approx, birth = birth, release = rel}
 			end
 		end
@@ -279,7 +312,7 @@ local function cast_from_cache(entry)
 	local cast = {}
 	local seen = {}
 	for _, person in ipairs(entry.cast or {}) do
-		local key = tostring(person.id or person.name or '')
+		local key = person.id and ('id:' .. tostring(person.id)) or ('n:' .. (name_key(person.name) or ''))
 		if not seen[key] then
 			seen[key] = true
 			local age, approx = age_at(person.birth, entry.release)
