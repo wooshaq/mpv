@@ -26,7 +26,6 @@ uosc_lua_files = [
     'elements/Speed.lua',
     'elements/Timeline.lua',
     'elements/TopBar.lua',
-    'elements/Updater.lua',
     'elements/Volume.lua',
     'elements/WindowBorder.lua',
     'elements/WsqScenes.lua',

@@ -39,9 +39,6 @@
     {"elements/TopBar",
 #   include "player/lua/uosc_elements_TopBar_lua.inc"
     },
-    {"elements/Updater",
-#   include "player/lua/uosc_elements_Updater_lua.inc"
-    },
     {"elements/Volume",
 #   include "player/lua/uosc_elements_Volume_lua.inc"
     },
