@@ -26,7 +26,7 @@ jobs:
         shell: pwsh
         run: git config --global core.autocrlf false
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -40,7 +40,7 @@ jobs:
             gcc:p binutils:p meson:p ninja:p pkgconf:p python:p
             ffmpeg:p libass:p libplacebo:p luajit:p libarchive:p rubberband:p uchardet:p
             lcms2:p libjpeg-turbo:p zimg:p libbluray:p libdvdnav:p libcdio-paranoia:p
-            shaderc:p spirv-cross:p vulkan-headers:p vulkan-loader:p
+            shaderc:p spirv-cross:p vulkan-headers:p vulkan-loader:p curl:p
 
       - name: Version tag (git describe puts it into the exe)
         run: |
@@ -63,6 +63,33 @@ jobs:
 
       - name: Build
         run: ninja -C build
+
+      # build-info.txt goes into the public release: what exactly was built, readable without logging in
+      - name: Build info
+        run: |
+          {
+            echo "mpv WsQ $VER"
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "Commit: $GITHUB_SHA"
+            echo
+            echo "== version inside the exe (common/version.h)"
+            grep -h 'VERSION' build/common/version.h
+            echo
+            echo "== git status --porcelain (empty = sources exactly as in the repository)"
+            git status --porcelain
+            echo "== git describe --tags --dirty"
+            git describe --tags --dirty
+            echo
+            echo "== enabled features (meson)"
+            grep -h 'List of enabled features' build/meson-logs/meson-log.txt | tail -1
+            echo
+            echo "== dependencies found / not found (meson)"
+            grep -hE '^Run-time dependency .* found: ' build/meson-logs/meson-log.txt | sort -u
+            echo
+            echo "== MSYS2 packages"
+            cat "$RUNNER_TEMP/msys2-packages.txt"
+          } > build-info.txt
+          head -20 build-info.txt
 
       - name: Package
         run: |
@@ -102,19 +129,20 @@ jobs:
           sha256sum pkg/mpv-WsQ/mpv-wsq.exe mpv-WsQ-*.7z | sed 's#pkg/mpv-WsQ/##' > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: mpv-WsQ-${{ env.VER }}
           path: |
             mpv-WsQ-*.7z
             SHA256SUMS.txt
+            build-info.txt
 
       - name: GitHub Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$VER" mpv-WsQ-*.7z SHA256SUMS.txt --target "$GITHUB_SHA" \
+          gh release create "$VER" mpv-WsQ-*.7z SHA256SUMS.txt build-info.txt --target "$GITHUB_SHA" \
             --title "mpv WsQ $VER" \
             --notes "Zbudowane w GitHub Actions z commita $GITHUB_SHA. Log: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            || gh release upload "$VER" mpv-WsQ-*.7z SHA256SUMS.txt --clobber
+            || gh release upload "$VER" mpv-WsQ-*.7z SHA256SUMS.txt build-info.txt --clobber
