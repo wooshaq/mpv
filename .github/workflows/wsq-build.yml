@@ -20,6 +20,12 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
+      # Windows git would turn LF into CRLF on checkout; MSYS2 git then sees every file as changed and
+      # "git describe --dirty" adds "-dirty" to the version inside the exe
+      - name: Keep line endings as in the repository
+        shell: pwsh
+        run: git config --global core.autocrlf false
+
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -40,10 +46,12 @@ jobs:
         run: |
           VER=$(tr -d '\r\n ' < TOOLS/wsq/VERSION)
           echo "VER=$VER" >> $GITHUB_ENV
+          git config --global --add safe.directory '*'
           git tag -f "$VER"
+          git status --porcelain | head -20
 
       - name: Versions of the packages used
-        run: pacman -Q | tee msys2-packages.txt
+        run: pacman -Q | tee "$RUNNER_TEMP/msys2-packages.txt"
 
       - name: Configure
         run: >-
@@ -85,7 +93,7 @@ jobs:
             printf 'Commit: %s, wersja: %s\r\n' "$GITHUB_SHA" "$VER"
             printf 'mpv-wsq.exe SHA-256: %s\r\n' "$(sha256sum $P/mpv-wsq.exe | cut -d' ' -f1)"
           } > $P/README.txt
-          cp msys2-packages.txt $P/
+          cp "$RUNNER_TEMP/msys2-packages.txt" $P/
           cd pkg
           7z a -mx9 ../mpv-WsQ-$VER-win64.7z mpv-WsQ
           # patch package: only the exe and README, at the root of the archive (unpack straight into the program folder)
