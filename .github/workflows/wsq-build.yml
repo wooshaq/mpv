@@ -1,11 +1,13 @@
 # WsQ: builds mpv WsQ for Windows x64 on GitHub's own machines and publishes it as a GitHub Release.
-# Runs for every tag v*-WsQ.* (and by hand from the Actions tab). The log of this run shows exactly which
-# commit and which MSYS2 packages the exe was built from; SHA256SUMS.txt goes with the release.
+# Runs when TOOLS/wsq/VERSION changes on the wsq branch (and by hand from the Actions tab). The release and its tag
+# are named after that file. The log of this run shows exactly which commit and which MSYS2 packages the exe was
+# built from; SHA256SUMS.txt goes with the release.
 name: mpv WsQ (Windows)
 
 on:
   push:
-    tags: ['v*-WsQ.*']
+    branches: [wsq]
+    paths: ['TOOLS/wsq/VERSION']
   workflow_dispatch:
 
 permissions:
@@ -20,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0          # git describe needs the WsQ tag for the version inside the exe
+          fetch-depth: 0
 
       - uses: msys2/setup-msys2@v2
         with:
@@ -33,6 +35,12 @@ jobs:
             ffmpeg:p libass:p libplacebo:p luajit:p libarchive:p rubberband:p uchardet:p
             lcms2:p libjpeg-turbo:p zimg:p libbluray:p libdvdnav:p libcdio-paranoia:p
             shaderc:p spirv-cross:p vulkan-headers:p vulkan-loader:p
+
+      - name: Version tag (git describe puts it into the exe)
+        run: |
+          VER=$(tr -d '\r\n ' < TOOLS/wsq/VERSION)
+          echo "VER=$VER" >> $GITHUB_ENV
+          git tag -f "$VER"
 
       - name: Versions of the packages used
         run: pacman -Q | tee msys2-packages.txt
@@ -51,8 +59,6 @@ jobs:
       - name: Package
         run: |
           set -e
-          VER=$(git describe --tags --always)
-          echo "VER=$VER" >> $GITHUB_ENV
           P=pkg/mpv-WsQ
           mkdir -p $P/fonts $P/uosc
           strip -o $P/mpv-wsq.exe build/mpv.exe
@@ -96,12 +102,11 @@ jobs:
             SHA256SUMS.txt
 
       - name: GitHub Release
-        if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" mpv-WsQ-*.7z SHA256SUMS.txt \
-            --title "mpv WsQ $GITHUB_REF_NAME" \
+          gh release create "$VER" mpv-WsQ-*.7z SHA256SUMS.txt --target "$GITHUB_SHA" \
+            --title "mpv WsQ $VER" \
             --notes "Zbudowane w GitHub Actions z commita $GITHUB_SHA. Log: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            || gh release upload "$GITHUB_REF_NAME" mpv-WsQ-*.7z SHA256SUMS.txt --clobber
+            || gh release upload "$VER" mpv-WsQ-*.7z SHA256SUMS.txt --clobber
