@@ -3326,7 +3326,7 @@ static int m_obj_parse_sub_config(struct mp_log *log, struct bstr opt_name,
             mp_err(log, "Option %.*s: this option does not accept sub-options.\n",
                    BSTR_P(opt_name));
             mp_err(log, "Sub-options for --vo and --ao were removed from mpv in "
-                   "release 0.23.0.\nSee https://0x0.st/uM for details.\n");
+                   "release 0.23.0.\nSee the mpv manual (https://mpv.io/manual/) for details.\n");
             r = M_OPT_INVALID;
             goto exit;
         }

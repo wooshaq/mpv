@@ -79,6 +79,7 @@
 #include <libavformat/avformat.h>
 #include <limits.h>
 #include "misc/dispatch.h"
+#include "misc/path_utils.h"
 #include "misc/language.h"
 #include "misc/node.h"
 #include "misc/thread_pool.h"
@@ -6029,6 +6030,26 @@ static void cmd_wsq_image_size(void *pcmd)
     talloc_free(tmp);
 }
 
+// "wsq-mkdir <path>" creates a folder with all missing parent folders -- so the scripts need no
+// "cmd /c mkdir" subprocess (no shell is started by mpv WsQ for this)
+static void cmd_wsq_mkdir(void *pcmd)
+{
+    struct mp_cmd_ctx *cmd = pcmd;
+    void *tmp = talloc_new(NULL);
+    char *dir = mp_get_user_path(tmp, cmd->mpctx->global, cmd->args[0].v.s);
+    for (char *c = dir; *c; c++) {
+        if (*c == '\\')
+            *c = '/';
+    }
+    size_t len = strlen(dir);
+    while (len > 1 && dir[len - 1] == '/')
+        dir[--len] = '\0';
+    if (len)
+        mp_mkdirp(dir);
+    cmd->success = len && mp_path_isdir(dir);
+    talloc_free(tmp);
+}
+
 struct wsq_icon_item { int x, y, w, h; double alpha; char *path; };
 
 static void cmd_wsq_icons(void *pcmd)
@@ -8566,6 +8587,7 @@ const struct mp_cmd_def mp_cmds[] = {
     { "wsq-icons", cmd_wsq_icons, { {"id", OPT_INT(v.i)},
                                     {"spec", OPT_STRING(v.s), OPTDEF_STR("")} }},
     { "wsq-image-size", cmd_wsq_image_size, { {"path", OPT_STRING(v.s)} }},
+    { "wsq-mkdir", cmd_wsq_mkdir, { {"path", OPT_STRING(v.s)} }},
 
     { "osd-overlay", cmd_osd_overlay,
         {

@@ -589,62 +589,7 @@ function navigate_item(delta)
 	if state.has_playlist then return navigate_playlist(delta) else return navigate_directory(delta) end
 end
 
--- Can't use `os.remove()` as it fails on paths with unicode characters.
--- Returns `result, error`, result is table of:
--- `status:number(<0=error), stdout, stderr, error_string, killed_by_us:boolean`
----@param path string
-function delete_file(path)
-	if state.platform == 'windows' then
-		if options.use_trash then
-			local ps_code = [[
-				Add-Type -AssemblyName Microsoft.VisualBasic
-				[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('__path__', 'OnlyErrorDialogs', 'SendToRecycleBin')
-			]]
-
-			local escaped_path = string.gsub(path, "'", "''")
-			escaped_path = string.gsub(escaped_path, '’', '’’')
-			escaped_path = string.gsub(escaped_path, '%%', '%%%%')
-			ps_code = string.gsub(ps_code, '__path__', escaped_path)
-			args = {'powershell', '-NoProfile', '-Command', ps_code}
-		else
-			args = {'cmd', '/C', 'del', path}
-		end
-	else
-		if options.use_trash then
-			--On Linux and Macos the app trash-cli/trash must be installed first.
-			args = {'trash', path}
-		else
-			args = {'rm', path}
-		end
-	end
-	return mp.command_native({
-		name = 'subprocess',
-		args = args,
-		playback_only = false,
-		capture_stdout = true,
-		capture_stderr = true,
-	})
-end
-
-function delete_file_navigate(delta)
-	local path, playlist_pos = state.path, state.playlist_pos
-	local is_local_file = path and not is_protocol(path)
-
-	if navigate_item(delta) then
-		if state.has_playlist then
-			mp.commandv('playlist-remove', playlist_pos - 1)
-		end
-	else
-		mp.command('stop')
-	end
-
-	if is_local_file then
-		if Menu:is_open('open-file') then
-			Elements:maybe('menu', 'delete_value', path)
-		end
-		if path then delete_file(path) end
-	end
-end
+-- WsQ: uosc's delete-file / delete-to-trash (cmd del, PowerShell) removed: not used, and no shell is started
 
 function serialize_chapter_ranges(normalized_chapters)
 	local ranges = {}

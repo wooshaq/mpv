@@ -337,9 +337,6 @@ function create_default_menu_items()
 					value =
 					'script-binding uosc/prev',
 				},
-				{title = t('Delete file & Next'), value = 'script-binding uosc/delete-file-next'},
-				{title = t('Delete file & Prev'), value = 'script-binding uosc/delete-file-prev'},
-				{title = t('Delete file & Quit'), value = 'script-binding uosc/delete-file-quit'},
 				{title = t('Open file'), value = 'script-binding uosc/open-file'},
 			},
 		},
@@ -1064,13 +1061,6 @@ bind_command('last', function()
 end)
 bind_command('first-file', function() load_file_index_in_current_directory(1) end)
 bind_command('last-file', function() load_file_index_in_current_directory(-1) end)
-bind_command('delete-file-prev', function() delete_file_navigate(-1) end)
-bind_command('delete-file-next', function() delete_file_navigate(1) end)
-bind_command('delete-file-quit', function()
-	mp.command('stop')
-	if state.path and not is_protocol(state.path) then delete_file(state.path) end
-	mp.command('quit')
-end)
 bind_command('audio-device', create_self_updating_menu_opener({
 	title = t('Audio devices'),
 	type = 'audio-device-list',

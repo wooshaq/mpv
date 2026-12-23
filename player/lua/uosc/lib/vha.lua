@@ -285,13 +285,8 @@ source VHA WsQ uses), cached in options.cast_cache:
 local function cache_path(...) return join_path(mp.command_native({'expand-path', options.cast_cache}), table.concat({...}, '/')) end
 
 local function mkdirs(dir)
-	if state.platform == 'windows' then
-		mp.command_native({name = 'subprocess', args = {'cmd', '/d', '/c', 'mkdir', dir:gsub('/', '\\')},
-			playback_only = false, capture_stdout = true, capture_stderr = true})
-	else
-		mp.command_native({name = 'subprocess', args = {'mkdir', '-p', dir}, playback_only = false,
-			capture_stdout = true, capture_stderr = true})
-	end
+	-- WsQ: built-in command, no "cmd /c mkdir" / "mkdir -p" subprocess
+	mp.command_native({'wsq-mkdir', dir})
 end
 
 local function write_json(path, data)

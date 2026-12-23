@@ -332,11 +332,7 @@ function T.add_section(name, usable, file, time)
 	local created = false
 	if not file_exists(target) then
 		if not utils.file_info(dir) then
-			if state.platform == 'windows' then
-				mp.command_native({name = 'subprocess', args = {'cmd', '/c', 'mkdir', dir}, playback_only = false, capture_stdout = true})
-			else
-				mp.command_native({name = 'subprocess', args = {'mkdir', '-p', dir}, playback_only = false})
-			end
+			mp.command_native({'wsq-mkdir', dir})   -- WsQ: built-in, no shell
 		end
 		local placeholder = T.placeholder_path()
 		local data = placeholder and read_all(placeholder)
